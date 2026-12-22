@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" role="img" aria-label="BriefBuddy architecture: browser UI to Vercel serverless Gemini agent, with built-in fallback engine and SHA-256 ledger">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07080d"/>
+      <stop offset="1" stop-color="#10142a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7c6cff"/>
+      <stop offset="1" stop-color="#4cc3ff"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#8b93b8"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="520" fill="url(#bg)"/>
+  <g font-family="Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text x="64" y="66" font-size="32" font-weight="800" fill="#ffffff">How BriefBuddy works</text>
+    <text x="64" y="98" font-size="17" fill="#a7adbf">One request in — six specialised agents, human approval, and a verifiable decision trail out.</text>
+
+    <!-- Row 1: main flow -->
+    <g font-size="16">
+      <rect x="64" y="140" width="220" height="120" rx="20" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.16"/>
+      <text x="88" y="178" font-weight="800" fill="#ffffff" font-size="19">1 · Client request</text>
+      <text x="88" y="206" fill="#a7adbf">Paste the raw, vague</text>
+      <text x="88" y="230" fill="#a7adbf">message as received</text>
+
+      <rect x="356" y="140" width="252" height="120" rx="20" fill="#7c6cff" fill-opacity="0.14" stroke="#7c6cff" stroke-opacity="0.55"/>
+      <text x="380" y="178" font-weight="800" fill="#ffffff" font-size="19">2 · Gemini agents</text>
+      <text x="380" y="206" fill="#c9c2ff">/api/analyze · serverless</text>
+      <text x="380" y="230" fill="#a7adbf">Structured JSON output</text>
+
+      <rect x="680" y="140" width="252" height="120" rx="20" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.16"/>
+      <text x="704" y="178" font-weight="800" fill="#ffffff" font-size="19">3 · Evidence audit</text>
+      <text x="704" y="206" fill="#a7adbf">Every quote checked</text>
+      <text x="704" y="230" fill="#a7adbf">verbatim vs. the request</text>
+
+      <rect x="1004" y="140" width="212" height="120" rx="20" fill="#3ddc97" fill-opacity="0.12" stroke="#3ddc97" stroke-opacity="0.5"/>
+      <text x="1028" y="178" font-weight="800" fill="#ffffff" font-size="19">4 · Final brief</text>
+      <text x="1028" y="206" fill="#a7adbf">Approve · clarify ·</text>
+      <text x="1028" y="230" fill="#a7adbf">copy / PDF download</text>
+
+      <line x1="292" y1="200" x2="348" y2="200" stroke="#8b93b8" stroke-width="2.5" marker-end="url(#arrow)"/>
+      <line x1="616" y1="200" x2="672" y2="200" stroke="#8b93b8" stroke-width="2.5" marker-end="url(#arrow)"/>
+      <line x1="940" y1="200" x2="996" y2="200" stroke="#8b93b8" stroke-width="2.5" marker-end="url(#arrow)"/>
+    </g>
+
+    <!-- Six agents -->
+    <text x="64" y="322" font-size="19" font-weight="800" fill="#ffffff">The six agents</text>
+    <g font-size="15" font-weight="700" fill="#e8ecfa" text-anchor="middle">
+      <rect x="64" y="342" width="178" height="52" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.14"/>
+      <text x="153" y="374">🧭 Supervisor</text>
+      <rect x="258" y="342" width="178" height="52" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.14"/>
+      <text x="347" y="374">✅ Requirements</text>
+      <rect x="452" y="342" width="178" height="52" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.14"/>
+      <text x="541" y="374">⚠️ Ambiguity</text>
+      <rect x="646" y="342" width="178" height="52" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.14"/>
+      <text x="735" y="374">🔍 Missing Info</text>
+      <rect x="840" y="342" width="178" height="52" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.14"/>
+      <text x="929" y="374">🛠 Tech Advisor</text>
+      <rect x="1034" y="342" width="182" height="52" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.14"/>
+      <text x="1125" y="374">🧾 Evidence Auditor</text>
+    </g>
+
+    <!-- Bottom guarantees -->
+    <g font-size="15">
+      <rect x="64" y="426" width="560" height="58" rx="16" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.12"/>
+      <text x="88" y="461" fill="#dfe5f5">⛓  <tspan font-weight="800" fill="#ffffff">SHA-256 hash-chained ledger</tspan> — every decision, verifiable</text>
+      <rect x="656" y="426" width="560" height="58" rx="16" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.12"/>
+      <text x="680" y="461" fill="#dfe5f5">🛟  <tspan font-weight="800" fill="#ffffff">Built-in fallback engine</tspan> — workflow never breaks</text>
+    </g>
+  </g>
+</svg>
