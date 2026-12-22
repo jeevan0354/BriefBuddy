@@ -1,0 +1,6 @@
+# Keep GitHub's language stats focused on the real source code
+# (React/JavaScript frontend + Python backend).
+package-lock.json linguist-generated=true
+assets/*.svg linguist-documentation=true
+README.md linguist-documentation=true
+*.md linguist-documentation=true
