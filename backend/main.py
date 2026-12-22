@@ -9,7 +9,11 @@ Routes (all under ``/api``)::
     PUT    /api/projects/{id}    upsert full project -> {project}
     DELETE /api/projects/{id}    {ok, deleted}
     POST   /api/ledger/verify    {ledger} -> {valid, checked, brokenAt}
-    POST   /api/brief/pdf        {project} -> application/pdf
+    POST   /api/brief/pdf        {project} -> application/pdf (17 sections)
+    POST   /api/qa               {project, question} -> grounded answer + citations
+    POST   /api/scope-creep      {project, message} -> baseline comparison
+    POST   /api/what-if          {project, selected} -> projected deltas
+    POST   /api/risk             {project} -> readiness/complexity/risks
     WS     /api/ws/analyze       stream agent progress, then result
 
 Analysis runs through the LangGraph multi-agent graph
@@ -29,8 +33,16 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from . import __version__, agents, ledger as ledger_module, store
-from .models import AnalyzeRequest, LedgerVerifyRequest, PdfRequest
+from . import __version__, agents, gemini_client, intelligence
+from . import ledger as ledger_module, store
+from .models import (
+    AnalyzeRequest,
+    LedgerVerifyRequest,
+    PdfRequest,
+    QaRequest,
+    ScopeCreepRequest,
+    WhatIfRequest,
+)
 from .pdf import generate_brief_pdf
 
 MIN_REQUEST_CHARS = 20
@@ -96,10 +108,21 @@ def _build_project(request_text: str, analysis: dict[str, Any]) -> dict[str, Any
         "analysis",
         (
             f"Analysed client request into {counts.get('confirmed', 0)} confirmed, "
-            f"{counts.get('unclear', 0)} unclear and {counts.get('missing', 0)} "
-            f"missing items via {analysis.get('source') or 'BriefBuddy agents'}."
+            f"{counts.get('unclear', 0)} unclear, {counts.get('missing', 0)} missing, "
+            f"{counts.get('assumed', 0)} assumed/risky and "
+            f"{counts.get('out_of_scope', 0)} out-of-scope items via "
+            f"{analysis.get('source') or 'BriefBuddy agents'}."
         ),
     )
+    debate = analysis.get("debate") or {}
+    if debate.get("verdict"):
+        ledger_module.make_entry(
+            project_ledger,
+            "agent debate",
+            f"Debate Arena outcome — {debate['verdict']}"
+            + (f" Dissent recorded: {'; '.join(debate.get('dissent') or [])}"
+               if debate.get("dissent") else ""),
+        )
     project: dict[str, Any] = {
         "id": uuid.uuid4().hex[:16],
         "title": analysis.get("title") or "Untitled project",
@@ -110,6 +133,9 @@ def _build_project(request_text: str, analysis: dict[str, Any]) -> dict[str, Any
         "questions": analysis.get("questions") or [],
         "tech": analysis.get("tech") or [],
         "counts": counts,
+        "debate": analysis.get("debate") or {},
+        "dependencies": analysis.get("dependencies") or {},
+        "risk": analysis.get("risk") or {},
         "source": analysis.get("source") or "",
         "ledger": project_ledger,
         "createdAt": now,
@@ -228,6 +254,98 @@ async def brief_pdf(body: PdfRequest):
             "Content-Disposition": f'attachment; filename="{safe_name}-brief.pdf"'
         },
     )
+
+
+
+# ------------------------------------------------- decision intelligence
+
+
+def _project_parts(project: dict[str, Any]):
+    requirements = [r for r in project.get("requirements") or [] if isinstance(r, dict)]
+    questions = [q for q in project.get("questions") or [] if isinstance(q, dict)]
+    features = [str(f) for f in project.get("features") or []]
+    return requirements, questions, features
+
+
+@app.post("/api/qa")
+async def qa(body: QaRequest):
+    """Conversational Q&A grounded in the analysed brief, with citations.
+
+    Gemini answers from the requirement context when configured; the
+    deterministic evidence-retrieval answer is the guaranteed fallback.
+    """
+    question = str(body.question or "").strip()[:1000]
+    if not question:
+        return JSONResponse(status_code=400, content={"error": "A question is required"})
+    if not body.project:
+        return JSONResponse(status_code=400, content={"error": "A project is required"})
+    fallback = intelligence.answer_question(body.project, question)
+    if gemini_client.is_configured():
+        try:
+            import json as _json
+
+            context = _json.dumps({
+                "title": body.project.get("title"),
+                "summary": body.project.get("summary"),
+                "requirements": [
+                    {k: r.get(k, "") for k in
+                     ("id", "type", "status", "title", "detail", "evidence")}
+                    for r in _project_parts(body.project)[0]
+                ],
+                "questions": [
+                    {k: q.get(k, "") for k in ("question", "answer")}
+                    for q in _project_parts(body.project)[1]
+                ],
+            })[:14000]
+            raw = await gemini_client.call_json(
+                "You answer questions about a project brief using ONLY the "
+                "findings provided. Never invent requirements. Clearly mark "
+                "unclear/missing/assumed items as not yet agreed. If the brief "
+                "does not cover the question, say so. Return ONLY JSON.",
+                f"BRIEF FINDINGS:\n{context}\n\nQUESTION: {question}",
+                {"type": "OBJECT",
+                 "properties": {"answer": {"type": "STRING"}},
+                 "required": ["answer"]},
+            )
+            answer = str(raw.get("answer") or "").strip()
+            if answer:
+                return {"answer": answer, "citations": fallback["citations"],
+                        "source": f"Gemini grounded Q&A ({gemini_client.last_model_used()})"}
+        except Exception:
+            pass
+    return fallback
+
+
+@app.post("/api/scope-creep")
+async def scope_creep(body: ScopeCreepRequest):
+    """Scope Creep Radar: new client message vs the approved baseline."""
+    message = str(body.message or "").strip()[:8000]
+    if len(message) < 10:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Paste the new client message to check against the baseline."})
+    if not body.project:
+        return JSONResponse(status_code=400, content={"error": "A project is required"})
+    requirements, _, _ = _project_parts(body.project)
+    return intelligence.scope_creep(requirements, message)
+
+
+@app.post("/api/what-if")
+async def what_if(body: WhatIfRequest):
+    """What-If Simulator: projected scope/complexity/readiness deltas."""
+    if not body.project:
+        return JSONResponse(status_code=400, content={"error": "A project is required"})
+    requirements, questions, features = _project_parts(body.project)
+    return intelligence.what_if(requirements, questions, features, body.selected)
+
+
+@app.post("/api/risk")
+async def risk(body: WhatIfRequest):
+    """Risk & Readiness Intelligence for a project."""
+    if not body.project:
+        return JSONResponse(status_code=400, content={"error": "A project is required"})
+    requirements, questions, features = _project_parts(body.project)
+    return intelligence.risk_assessment(requirements, questions, features)
 
 
 # ------------------------------------------------------------------ websocket

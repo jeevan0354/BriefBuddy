@@ -26,7 +26,7 @@ from typing import Any, AsyncIterator, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from . import fallback_engine, gemini_client
+from . import fallback_engine, gemini_client, intelligence
 
 # --------------------------------------------------------------------- state
 
@@ -40,6 +40,9 @@ class AnalysisState(TypedDict, total=False):
     questions: list[dict[str, Any]]
     tech: list[dict[str, Any]]
     counts: dict[str, int]
+    debate: dict[str, Any]
+    dependencies: dict[str, Any]
+    risk: dict[str, Any]
     source: str
     model: Optional[str]
     agent_sources: dict[str, str]  # node name -> "gemini" | "fallback"
@@ -55,7 +58,7 @@ NODE_MESSAGES = {
     "evidence_auditor": "Evidence Auditor is verifying every quote…",
 }
 
-CAPS = {"confirmed": 12, "unclear": 12, "missing": 13}
+CAPS = {"confirmed": 12, "unclear": 12, "missing": 13, "assumed": 8, "out_of_scope": 8}
 MAX_QUESTIONS = 30
 MAX_TECH = 10
 
@@ -93,7 +96,7 @@ _REQ_ITEM = {
     "type": "OBJECT",
     "properties": {
         "id": {"type": "STRING"},
-        "type": {"type": "STRING", "enum": ["confirmed", "unclear", "missing"]},
+        "type": {"type": "STRING", "enum": ["confirmed", "unclear", "missing", "assumed", "out_of_scope"]},
         "title": {"type": "STRING"},
         "detail": {"type": "STRING"},
         "evidence": {"type": "STRING"},
@@ -106,7 +109,7 @@ _QUESTION_ITEM = {
     "properties": {
         "id": {"type": "STRING"},
         "requirementId": {"type": "STRING"},
-        "kind": {"type": "STRING", "enum": ["unclear", "missing"]},
+        "kind": {"type": "STRING", "enum": ["unclear", "missing", "assumed"]},
         "question": {"type": "STRING"},
         "options": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
@@ -420,13 +423,24 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
     missing items always have empty evidence.
     """
     request = state["request"]
-    prefix = {"confirmed": "c", "unclear": "u", "missing": "m"}
-    counters = {"confirmed": 0, "unclear": 0, "missing": 0}
+    prefix = {"confirmed": "c", "unclear": "u", "missing": "m",
+              "assumed": "a", "out_of_scope": "o"}
+    counters = {kind: 0 for kind in prefix}
+    # Assumed/Risky + Out of Scope always run deterministically so both
+    # the Gemini and fallback paths produce all five categories.
+    input_requirements = list(state.get("requirements") or [])
+    input_questions = list(state.get("questions") or [])
+    if not any(r.get("type") == "assumed" for r in input_requirements):
+        assumed = intelligence.assumed_slice(request)
+        input_requirements += assumed["requirements"]
+        input_questions += assumed["questions"]
+    if not any(r.get("type") == "out_of_scope" for r in input_requirements):
+        input_requirements += intelligence.out_of_scope_slice(request)
     id_map: dict[str, str] = {}
     seen_titles: set[str] = set()
     requirements: list[dict[str, Any]] = []
 
-    for item in state.get("requirements") or []:
+    for item in input_requirements:
         kind = item.get("type")
         if kind not in counters or counters[kind] >= CAPS[kind]:
             continue
@@ -458,7 +472,7 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
     by_id = {req["id"]: req for req in requirements}
     questions: list[dict[str, Any]] = []
     seen_questions: set[str] = set()
-    for item in state.get("questions") or []:
+    for item in input_questions:
         if len(questions) >= MAX_QUESTIONS:
             break
         requirement_id = id_map.get(str(item.get("requirementId", "")), "")
@@ -489,11 +503,26 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
     counts = dict(counters)
     summary = (
         f"Client request analysed into {counts['confirmed']} confirmed, "
-        f"{counts['unclear']} unclear and {counts['missing']} missing items."
+        f"{counts['unclear']} unclear, {counts['missing']} missing, "
+        f"{counts['assumed']} assumed/risky and {counts['out_of_scope']} out-of-scope items."
         + (f" Detected scope: {', '.join(features)}." if features else "")
         + " Answer the clarification questions and approve requirements to "
         "lock the brief before development."
     )
+
+    tech = _clean_tech(state.get("tech")) or fallback_engine.tech_slice(request, features)
+    debate = intelligence.build_debate(requirements, questions, tech, features)
+    dependencies = intelligence.build_dependencies(requirements)
+    risk = intelligence.risk_assessment(requirements, questions, features)
+    # Gemini enrichment of debate + dependency edges when available;
+    # deterministic versions above remain the guaranteed fallback.
+    if any(src == "gemini" for src in (state.get("agent_sources") or {}).values()):
+        try:
+            debate, dependencies = await _gemini_debate_dependencies(
+                requirements, questions, tech, features, debate, dependencies
+            )
+        except Exception:
+            pass
 
     agent_sources = _mark(state, "evidence_auditor", False)
     any_gemini = any(source == "gemini" for source in agent_sources.values())
@@ -510,13 +539,110 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
         "features": features,
         "requirements": requirements,
         "questions": questions,
-        "tech": _clean_tech(state.get("tech")) or fallback_engine.tech_slice(request, features),
+        "tech": tech,
         "counts": counts,
+        "debate": debate,
+        "dependencies": dependencies,
+        "risk": risk,
         "source": source,
         "model": model,
         "agent_sources": agent_sources,
         "progress": _progress(state, "evidence_auditor"),
     }
+
+
+
+DEBATE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "transcript": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "stage": {"type": "STRING",
+                              "enum": ["proposer", "challenge", "rebuttal", "verdict"]},
+                    "agent": {"type": "STRING"},
+                    "message": {"type": "STRING"},
+                },
+                "required": ["stage", "agent", "message"],
+            },
+        },
+        "edges": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "fromId": {"type": "STRING"},
+                    "toId": {"type": "STRING"},
+                    "kind": {"type": "STRING",
+                             "enum": ["depends-on", "conflicts-with", "derived-from"]},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["fromId", "toId", "kind", "reason"],
+            },
+        },
+    },
+    "required": ["transcript", "edges"],
+}
+
+
+async def _gemini_debate_dependencies(requirements, questions, tech, features,
+                                      debate, dependencies):
+    """Enrich debate transcript + dependency edges via Gemini (validated)."""
+    import json as _json
+
+    context = _json.dumps({
+        "features": features,
+        "requirements": [
+            {k: r.get(k, "") for k in ("id", "type", "title", "evidence")}
+            for r in requirements
+        ],
+        "tech": tech,
+    })[:12000]
+    raw = await gemini_client.call_json(
+        _BASE_RULES
+        + " You are the Evidence Auditor running the Agent Debate Arena: "
+        "agents challenge each other's findings before the human sees them. "
+        "Use ONLY the requirement ids given; invent no new requirements.",
+        "From these analysis findings, produce (1) a debate transcript with "
+        "stages proposer → challenge → rebuttal → verdict, naming the agent "
+        "speaking (Supervisor, Requirements, Ambiguity, Missing Info, Tech "
+        "Advisor, Evidence Auditor), grounded in the actual findings; and "
+        "(2) dependency edges between requirement ids (depends-on / "
+        "conflicts-with / derived-from) with a short reason each.\n\n"
+        f"FINDINGS:\n{context}",
+        DEBATE_SCHEMA,
+    )
+    transcript = []
+    for item in raw.get("transcript") or []:
+        if not isinstance(item, dict):
+            continue
+        stage = _str(item.get("stage"), 20)
+        message = _str(item.get("message"), 600)
+        if stage in ("proposer", "challenge", "rebuttal", "verdict") and message:
+            transcript.append({"stage": stage,
+                               "agent": _str(item.get("agent"), 40) or "Agent",
+                               "message": message, "requirementIds": []})
+    valid_ids = {str(r["id"]) for r in requirements}
+    edges = list(dependencies.get("edges") or [])
+    seen = {(e["fromId"], e["toId"], e["kind"]) for e in edges}
+    for item in raw.get("edges") or []:
+        if not isinstance(item, dict):
+            continue
+        frm, to = _str(item.get("fromId"), 20), _str(item.get("toId"), 20)
+        kind = _str(item.get("kind"), 20)
+        if frm in valid_ids and to in valid_ids and frm != to \
+                and kind in ("depends-on", "conflicts-with", "derived-from") \
+                and (frm, to, kind) not in seen and len(edges) < 40:
+            seen.add((frm, to, kind))
+            edges.append({"fromId": frm, "toId": to, "kind": kind,
+                          "reason": _str(item.get("reason"), 240)})
+    if len(transcript) >= 4:
+        debate = {**debate, "transcript": transcript,
+                  "source": "Gemini debate arena (validated against findings)"}
+    dependencies = {**dependencies, "edges": edges}
+    return debate, dependencies
 
 
 # --------------------------------------------------------------------- graph
@@ -560,7 +686,10 @@ def _initial_state(request: str) -> AnalysisState:
         "requirements": [],
         "questions": [],
         "tech": [],
-        "counts": {"confirmed": 0, "unclear": 0, "missing": 0},
+        "counts": {kind: 0 for kind in intelligence.CATEGORIES},
+        "debate": {},
+        "dependencies": {},
+        "risk": {},
         "source": "",
         "model": None,
         "agent_sources": {},
@@ -578,7 +707,10 @@ def result_from_state(state: dict[str, Any]) -> dict[str, Any]:
         "questions": state.get("questions") or [],
         "tech": state.get("tech") or [],
         "counts": state.get("counts")
-        or {"confirmed": 0, "unclear": 0, "missing": 0},
+        or {kind: 0 for kind in intelligence.CATEGORIES},
+        "debate": state.get("debate") or {},
+        "dependencies": state.get("dependencies") or {},
+        "risk": state.get("risk") or {},
         "source": state.get("source") or "",
     }
     if state.get("model"):

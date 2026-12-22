@@ -10,7 +10,7 @@
  *
  * Wire contract (analysis result):
  * { title, summary, features: [string],
- *   requirements: [{ id, type: "confirmed|unclear|missing", status: "pending",
+ *   requirements: [{ id, type: "confirmed|unclear|missing|assumed|out_of_scope", status: "pending",
  *                    title, detail, evidence }],
  *   questions: [{ id, requirementId, kind, question, options: [string], answer: "" }],
  *   tech: [{ area, choice, reason }],
@@ -18,6 +18,11 @@
  */
 
 import { analyzeRequest as analyzeLocally } from "@/lib/fallbackEngine";
+import {
+  answerQuestion as answerLocally,
+  scopeCreep as scopeCreepLocally,
+  whatIf as whatIfLocally,
+} from "@/lib/intelligence";
 
 const ANALYZE_TIMEOUT_MS = 50_000;
 
@@ -27,7 +32,9 @@ function normalizeResult(result, fallbackSource) {
   }
   const requirements = result.requirements.map((r, i) => ({
     id: String(r.id || `r${i + 1}`),
-    type: ["confirmed", "unclear", "missing"].includes(r.type) ? r.type : "confirmed",
+    type: ["confirmed", "unclear", "missing", "assumed", "out_of_scope"].includes(r.type)
+      ? r.type
+      : "confirmed",
     status: r.status || "pending",
     title: String(r.title || "Untitled requirement"),
     detail: String(r.detail || ""),
@@ -37,6 +44,8 @@ function normalizeResult(result, fallbackSource) {
     confirmed: requirements.filter((r) => r.type === "confirmed").length,
     unclear: requirements.filter((r) => r.type === "unclear").length,
     missing: requirements.filter((r) => r.type === "missing").length,
+    assumed: requirements.filter((r) => r.type === "assumed").length,
+    out_of_scope: requirements.filter((r) => r.type === "out_of_scope").length,
   };
   return {
     title: String(result.title || "Untitled project"),
@@ -56,7 +65,13 @@ function normalizeResult(result, fallbackSource) {
       choice: String(t.choice || ""),
       reason: String(t.reason || ""),
     })),
-    counts: result.counts || counts,
+    counts: { ...counts, ...(result.counts || {}) },
+    debate: result.debate && Array.isArray(result.debate.transcript) ? result.debate : null,
+    dependencies:
+      result.dependencies && Array.isArray(result.dependencies.edges)
+        ? result.dependencies
+        : null,
+    risk: result.risk && typeof result.risk.readinessScore === "number" ? result.risk : null,
     source: String(result.source || fallbackSource),
     ...(result.model ? { model: String(result.model) } : {}),
   };
@@ -231,4 +246,54 @@ export async function downloadPdf(project) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function postJson(path, payload, timeoutMs = 30_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`API unavailable (${res.status})`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Conversational Q&A grounded in the brief (Gemini backend, local fallback). */
+export async function askBrief(project, question) {
+  try {
+    const data = await postJson("/api/qa", { project, question });
+    if (data && data.answer) return data;
+    throw new Error("Empty Q&A response");
+  } catch {
+    return answerLocally(project, question);
+  }
+}
+
+/** Scope Creep Radar (backend, local fallback). */
+export async function checkScopeCreep(project, message) {
+  try {
+    const data = await postJson("/api/scope-creep", { project, message }, 15_000);
+    if (data && Array.isArray(data.flagged)) return data;
+    throw new Error("Empty scope-creep response");
+  } catch {
+    return scopeCreepLocally(project.requirements, message);
+  }
+}
+
+/** What-If Simulator (backend, local fallback). */
+export async function runWhatIf(project, selected) {
+  try {
+    const data = await postJson("/api/what-if", { project, selected }, 15_000);
+    if (data && data.projected) return data;
+    throw new Error("Empty what-if response");
+  } catch {
+    return whatIfLocally(project.requirements, project.questions, project.features, selected);
+  }
 }

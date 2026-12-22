@@ -18,7 +18,7 @@
 
 **Main stack: React.js · Vite · Tailwind CSS · shadcn/ui** &nbsp;|&nbsp; Python · FastAPI · LangGraph · Google Gemini API · MongoDB · Redis · WebSockets · SHA-256 · ReportLab
 
-**Paste a real client request → agents analyse it → clarify what's unclear → approve → download the brief.**
+**Paste a real client request → agents analyse and debate it → clarify what's unclear → approve → download the 17-section brief.**
 No login. No setup. Works end-to-end in the browser.
 
 </div>
@@ -35,13 +35,15 @@ What does *modern* mean? How *fast*? *Soon* — this week or this month? What's 
 
 ## 💡 The solution
 
-**BriefBuddy** is an AI-powered multi-agent platform for intelligent requirement discovery. It reads the raw client message and splits it into three buckets:
+**BriefBuddy** is an AI-powered multi-agent platform for intelligent requirement discovery. It reads the raw client message and splits it into five buckets:
 
 | | Bucket | What it means |
 |---|---|---|
 | ✅ | **Confirmed** | Concrete requirements the client explicitly asked for — each backed by an **evidence quote copied verbatim** from their message |
 | ⚠️ | **Unclear** | Vague wording (*modern, fast, soon, simple, cheap…*) flagged with a **clarification question** and tappable answer options |
 | 🔍 | **Missing** | Decisions the client never mentioned — deadline, budget, platform, payments, design, hosting… — surfaced *before* they become arguments |
+| 🟣 | **Assumed / Risky** | Implied but unverified needs (refunds behind payments, roles behind admin) — never upgraded to confirmed without human approval |
+| ⚪ | **Out of Scope** | Explicit exclusions/deferrals (“later”, “phase 2”) recorded so re-adding them is visible scope change |
 
 Then a human stays in control: **answer clarifications, approve / edit / reject every requirement**, review the recommended tech stack, and export a clean, structured **project brief (copy · Markdown · PDF)**.
 
@@ -77,11 +79,18 @@ BriefBuddy uses a **hierarchical multi-agent architecture**: a Supervisor coordi
 
 - 🤖 **Real Gemini AI analysis** — six agents orchestrated as a **LangGraph** `StateGraph` in a **FastAPI** backend, structured JSON output
 - 🧾 **Evidence-backed requirements** — every confirmed item quotes the client's exact words
-- 💬 **Interactive clarification** — unclear/missing items become questions with one-tap options (or type the client's exact answer)
+- 💬 **Interactive clarification** — unclear/missing/assumed items become questions with one-tap options (or type the client's exact answer)
+- ⚔️ **Agent Debate Arena** — proposer findings → challenge round → rebuttal → Evidence Auditor verdict, with dissent recorded in the ledger
+- 🕸 **Dependency & provenance graph** — depends-on / conflicts-with / derived-from edges, ripple-effect highlighting, orphan (no-evidence) flags
+- 💬 **Conversational Q&A** — ask about the brief; answers grounded in requirements with evidence citations (Gemini or retrieval fallback)
+- 🔀 **What-If Simulator** — toggle payments/mobile/multi-language/AI chat/admin changes; see scope, dependency, complexity and readiness deltas
+- 📡 **Scope Creep Radar** — paste a new client message; out-of-baseline and previously-deferred additions are flagged against the approved baseline
+- 🎯 **Risk & Readiness Intelligence** — readiness score (0–100), top risks and complexity estimate (indicative only)
+- 📥 **Document input** — paste a client message, chat export or voice-note transcript, or upload a .txt/.md file
 - ✋ **Human approval workflow** — approve, edit inline, or reject any requirement
 - 🛠 **Tech-stack recommendations** — matched to detected features (payments → Razorpay, booking → notifications, …)
 - ⛓ **Tamper-evident ledger** — SHA-256 hash chain over every analysis, answer and approval, with one-tap **Verify chain**
-- 📄 **Exportable brief** — copy to clipboard, download Markdown, or download a real **ReportLab-generated PDF**
+- 📄 **17-section project brief** — overview → goals → users → confirmed/unclear/missing/out-of-scope → roles → flows → prioritised features → tech → architecture → dependencies → risks → assumptions log → acceptance checklist → decision record; copy, Markdown, or real **ReportLab-generated PDF**
 - 💾 **Saved projects** — persisted in **MongoDB** when configured, always mirrored in browser localStorage
 - 🔴 **Live agent progress** — **WebSocket** streaming shows each agent as it runs (with automatic HTTP fallback)
 - ⚡ **Redis caching** — repeat analyses are served from cache; progress events publish to Redis pub/sub
@@ -154,12 +163,13 @@ BriefBuddy/
 ├── src/                        # ⚛️ React frontend
 │   ├── App.jsx                 #   Bento-grid dark UI: analyse → clarify → approve → brief
 │   ├── components/ui/          #   shadcn/ui components (button, card, badge, tabs…)
-│   └── lib/                    #   API/WebSocket client, SHA-256 ledger, fallback engine
+│   └── lib/                    #   API/WebSocket client, SHA-256 ledger, fallback + intelligence engines
 ├── backend/                    # 🐍 Python + FastAPI backend
 │   ├── main.py                 #   REST + WebSocket endpoints (/api/*)
 │   ├── agents.py               #   🕸 LangGraph StateGraph — the six agents
 │   ├── gemini_client.py        #   🤖 Google Gemini API (structured JSON)
 │   ├── fallback_engine.py      #   Deterministic analysis fallback
+│   ├── intelligence.py         #   Debate, dependencies, risk, what-if, scope-creep, Q&A, 17-section brief
 │   ├── store.py                #   MongoDB projects + Redis cache/pub-sub
 │   ├── ledger.py               #   SHA-256 hash-chained decision ledger
 │   └── pdf.py                  #   📄 ReportLab PDF brief generation

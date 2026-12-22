@@ -17,7 +17,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-RequirementType = Literal["confirmed", "unclear", "missing"]
+RequirementType = Literal["confirmed", "unclear", "missing", "assumed", "out_of_scope"]
 
 
 class AnalyzeRequest(BaseModel):
@@ -38,7 +38,7 @@ class Requirement(BaseModel):
 class Question(BaseModel):
     id: str
     requirementId: str
-    kind: Literal["unclear", "missing"]
+    kind: Literal["unclear", "missing", "assumed"]
     question: str
     options: list[str] = Field(default_factory=list)
     answer: str = ""
@@ -54,6 +54,8 @@ class Counts(BaseModel):
     confirmed: int = 0
     unclear: int = 0
     missing: int = 0
+    assumed: int = 0
+    out_of_scope: int = 0
 
 
 class AnalysisResult(BaseModel):
@@ -64,6 +66,9 @@ class AnalysisResult(BaseModel):
     questions: list[Question] = Field(default_factory=list)
     tech: list[TechRecommendation] = Field(default_factory=list)
     counts: Counts = Field(default_factory=Counts)
+    debate: dict[str, Any] = Field(default_factory=dict)
+    dependencies: dict[str, Any] = Field(default_factory=dict)
+    risk: dict[str, Any] = Field(default_factory=dict)
     source: str = ""
     model: Optional[str] = None
 
@@ -96,6 +101,9 @@ class Project(BaseModel):
     questions: list[dict[str, Any]] = Field(default_factory=list)
     tech: list[dict[str, Any]] = Field(default_factory=list)
     counts: dict[str, Any] = Field(default_factory=dict)
+    debate: dict[str, Any] = Field(default_factory=dict)
+    dependencies: dict[str, Any] = Field(default_factory=dict)
+    risk: dict[str, Any] = Field(default_factory=dict)
     source: str = ""
     model: Optional[str] = None
     ledger: list[dict[str, Any]] = Field(default_factory=list)
@@ -117,3 +125,24 @@ class PdfRequest(BaseModel):
     """POST /api/brief/pdf body — a full project dict."""
 
     project: dict[str, Any] = Field(default_factory=dict)
+
+
+class QaRequest(BaseModel):
+    """POST /api/qa body — question grounded in a project/brief."""
+
+    project: dict[str, Any] = Field(default_factory=dict)
+    question: str = ""
+
+
+class ScopeCreepRequest(BaseModel):
+    """POST /api/scope-creep body — new message vs approved baseline."""
+
+    project: dict[str, Any] = Field(default_factory=dict)
+    message: str = ""
+
+
+class WhatIfRequest(BaseModel):
+    """POST /api/what-if body — toggled scope changes."""
+
+    project: dict[str, Any] = Field(default_factory=dict)
+    selected: list[str] = Field(default_factory=list)

@@ -54,6 +54,8 @@ export default {
         confirmed: "#22c58b",
         unclear: "#f2b04e",
         missing: "#f26e6e",
+        assumed: "#c084fc",
+        outofscope: "#94a3b8",
         approved: "#4ea8f2",
         faint: "#6e6e82",
       },

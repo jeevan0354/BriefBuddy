@@ -17,6 +17,8 @@ const badgeVariants = cva(
         confirmed: "border-confirmed/45 text-confirmed",
         unclear: "border-unclear/45 text-unclear",
         missing: "border-missing/45 text-missing",
+        assumed: "border-assumed/45 text-assumed",
+        out_of_scope: "border-outofscope/45 text-outofscope",
         approved: "border-approved/45 text-approved",
         rejected: "border-white/20 text-faint",
       },

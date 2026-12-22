@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from . import intelligence
+
 # ---------------------------------------------------------------- features
 
 FEATURES: list[dict[str, Any]] = [
@@ -477,29 +479,35 @@ def analyze_request(raw_text: str) -> dict[str, Any]:
     supervisor = supervisor_slice(text)
     unclear = unclear_slice(text)
     missing = missing_slice(text)
-    requirements = confirmed_slice(text) + unclear["requirements"] + missing["requirements"]
-    questions = unclear["questions"] + missing["questions"]
+    assumed = intelligence.assumed_slice(text)
+    requirements = (
+        confirmed_slice(text) + unclear["requirements"] + missing["requirements"]
+        + assumed["requirements"] + intelligence.out_of_scope_slice(text)
+    )
+    questions = unclear["questions"] + missing["questions"] + assumed["questions"]
     for i, question in enumerate(questions, start=1):
         question["id"] = f"q{i}"
-    counts = {
-        kind: sum(1 for r in requirements if r["type"] == kind)
-        for kind in ("confirmed", "unclear", "missing")
-    }
+    counts = intelligence.counts_of(requirements)
     labels = supervisor["features"]
     summary = (
         f"Client request analysed into {counts['confirmed']} confirmed, "
-        f"{counts['unclear']} unclear and {counts['missing']} missing items."
+        f"{counts['unclear']} unclear, {counts['missing']} missing, "
+        f"{counts['assumed']} assumed/risky and {counts['out_of_scope']} out-of-scope items."
         + (f" Detected scope: {', '.join(labels)}." if labels else "")
         + " Answer the clarification questions and approve requirements to "
         "lock the brief before development."
     )
+    tech = tech_slice(text, labels)
     return {
         "title": supervisor["title"],
         "summary": summary,
         "features": labels,
         "requirements": requirements,
         "questions": questions,
-        "tech": tech_slice(text, labels),
+        "tech": tech,
         "counts": counts,
+        "debate": intelligence.build_debate(requirements, questions, tech, labels),
+        "dependencies": intelligence.build_dependencies(requirements),
+        "risk": intelligence.risk_assessment(requirements, questions, labels),
         "source": "built-in engine (Python fallback)",
     }

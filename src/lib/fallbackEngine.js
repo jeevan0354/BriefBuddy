@@ -6,8 +6,18 @@
  * backend is unreachable, so the workflow always completes end to end.
  *
  * Returns the shared analysis contract:
- * { title, summary, features, requirements, questions, tech, counts, source }
+ * { title, summary, features, requirements, questions, tech, counts,
+ *   debate, dependencies, risk, source }
  */
+
+import {
+  assumedSlice,
+  buildDebate,
+  buildDependencies,
+  countsOf,
+  outOfScopeSlice,
+  riskAssessment,
+} from "@/lib/intelligence";
 
 const FEATURES = [
   { key: "ecommerce", label: "Online store / e-commerce", re: /\b(shop|store|e-?commerce|cart|checkout|product catalog|sell online|online selling)\b/i },
@@ -342,26 +352,36 @@ export function analyzeRequest(rawText) {
     });
   }
 
-  const counts = {
-    confirmed: requirements.filter((r) => r.type === "confirmed").length,
-    unclear: requirements.filter((r) => r.type === "unclear").length,
-    missing: requirements.filter((r) => r.type === "missing").length,
-  };
+  // Assumed/Risky: implied-but-unverified needs (never auto-confirmed).
+  const assumed = assumedSlice(text);
+  for (const req of assumed.requirements) requirements.push(req);
+  for (const q of assumed.questions) {
+    seq.q += 1;
+    questions.push({ ...q, id: `q${seq.q}` });
+  }
+  // Out of Scope: explicit exclusions/deferrals.
+  for (const req of outOfScopeSlice(text)) requirements.push(req);
+
+  const counts = countsOf(requirements);
   const featureLabels = features.map((f) => f.label);
   const summary =
-    `Client request analysed into ${counts.confirmed} confirmed, ${counts.unclear} unclear ` +
-    `and ${counts.missing} missing items.` +
+    `Client request analysed into ${counts.confirmed} confirmed, ${counts.unclear} unclear, ` +
+    `${counts.missing} missing, ${counts.assumed} assumed/risky and ${counts.out_of_scope} out-of-scope items.` +
     (featureLabels.length ? ` Detected scope: ${featureLabels.join(", ")}.` : "") +
     " Answer the clarification questions and approve requirements to lock the brief before development.";
 
+  const tech = recommendTech(features);
   return {
     title: makeTitle(text, features),
     summary,
     features: featureLabels,
     requirements,
     questions,
-    tech: recommendTech(features),
+    tech,
     counts,
+    debate: buildDebate(requirements, questions, tech, featureLabels),
+    dependencies: buildDependencies(requirements),
+    risk: riskAssessment(requirements, questions, featureLabels),
     source: "built-in engine (offline fallback)",
   };
 }

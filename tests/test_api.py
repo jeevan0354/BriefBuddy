@@ -51,10 +51,18 @@ def test_analyze_fallback_without_gemini_key():
     result, project = body["result"], body["project"]
 
     types = {req["type"] for req in result["requirements"]}
-    assert types == {"confirmed", "unclear", "missing"}
+    assert {"confirmed", "unclear", "missing", "assumed"} <= types
+    assert types <= {"confirmed", "unclear", "missing", "assumed", "out_of_scope"}
     assert result["counts"]["confirmed"] >= 1
     assert result["counts"]["unclear"] >= 1
     assert result["counts"]["missing"] >= 1
+    assert result["counts"]["assumed"] >= 1
+    # Debate Arena, dependencies and risk ride along with the analysis.
+    assert result["debate"]["transcript"]
+    assert result["debate"]["verdict"]
+    assert result["dependencies"]["edges"]
+    assert 0 <= result["risk"]["readinessScore"] <= 100
+    assert result["risk"]["risks"]
     assert result["questions"], "clarification questions expected"
     assert all(q["answer"] == "" for q in result["questions"])
     assert result["tech"], "tech recommendations expected"
@@ -71,8 +79,9 @@ def test_analyze_fallback_without_gemini_key():
     # Project carries the genesis ledger entry and round-trips.
     assert project["id"]
     assert project["request"] == REQUEST
-    assert len(project["ledger"]) == 1
+    assert len(project["ledger"]) == 2
     assert project["ledger"][0]["action"] == "analysis"
+    assert project["ledger"][1]["action"] == "agent debate"
     assert project["ledger"][0]["prevHash"] == "GENESIS"
     fetched = client.get(f"/api/projects/{project['id']}")
     assert fetched.status_code == 200
@@ -156,6 +165,21 @@ async def _fake_gemini(system, user, schema):
                 }
             ],
         }
+    if "Debate Arena" in system:
+        return {
+            "transcript": [
+                {"stage": "proposer", "agent": "Requirements", "message": "Confirmed scope extracted."},
+                {"stage": "challenge", "agent": "Missing Info", "message": "Budget is undecided."},
+                {"stage": "rebuttal", "agent": "Supervisor", "message": "Budget becomes a question."},
+                {"stage": "verdict", "agent": "Evidence Auditor", "message": "Only evidenced items survive."},
+            ],
+            "edges": [
+                {"fromId": "c1", "toId": "m1", "kind": "depends-on",
+                 "reason": "Ordering scope depends on the budget decision."},
+                {"fromId": "nope", "toId": "c1", "kind": "depends-on",
+                 "reason": "Invented id must be dropped."},
+            ],
+        }
     if "Tech Advisor agent" in system:
         return {
             "tech": [
@@ -185,7 +209,14 @@ def test_analyze_with_mocked_gemini(monkeypatch):
     assert "Gemini" in result["source"]
     assert "LangGraph" in result["source"]
     assert result["title"] == "Bakery ordering website"
-    assert result["counts"] == {"confirmed": 2, "unclear": 1, "missing": 1}
+    assert result["counts"]["confirmed"] == 2
+    assert result["counts"]["unclear"] == 1
+    assert result["counts"]["missing"] == 1
+    assert result["counts"]["assumed"] >= 1  # deterministic assumed slice
+    assert "Gemini" in result["debate"]["source"]
+    edge_pairs = {(e["fromId"], e["toId"]) for e in result["dependencies"]["edges"]}
+    assert ("c1", "m1") in edge_pairs
+    assert all("nope" not in pair for pair in edge_pairs)
 
     by_id = {req["id"]: req for req in result["requirements"]}
     assert by_id["c1"]["evidence"] == "online ordering and UPI payments"
@@ -194,8 +225,10 @@ def test_analyze_with_mocked_gemini(monkeypatch):
     assert by_id["m1"]["evidence"] == ""
 
     # Questions relinked to final ids.
-    assert {q["requirementId"] for q in result["questions"]} == {"u1", "m1"}
-    assert [q["id"] for q in result["questions"]] == ["q1", "q2"]
+    assert {"u1", "m1"} <= {q["requirementId"] for q in result["questions"]}
+    assert [q["id"] for q in result["questions"]] == [
+        f"q{i + 1}" for i in range(len(result["questions"]))
+    ]
     assert result["tech"][0]["choice"].startswith("React + Vite")
 
 
@@ -205,7 +238,7 @@ def test_ledger_verify_valid_and_tamper_detected():
 
     ok = client.post("/api/ledger/verify", json={"ledger": ledger})
     assert ok.status_code == 200
-    assert ok.json() == {"valid": True, "checked": 1, "brokenAt": -1}
+    assert ok.json() == {"valid": True, "checked": len(ledger), "brokenAt": -1}
 
     tampered = copy.deepcopy(ledger)
     tampered[0]["detail"] = "Edited after the fact"
@@ -266,3 +299,115 @@ def test_project_upsert_and_delete():
     deleted = client.delete(f"/api/projects/{project['id']}")
     assert deleted.status_code == 200
     assert client.get(f"/api/projects/{project['id']}").status_code == 404
+
+
+BAKERY = (
+    "Hi, I need a modern website for my bakery. Customers should see our "
+    "menu, order cakes online and pay by UPI. It should look premium and "
+    "load fast on mobile. We also want a simple admin page to update "
+    "prices and see orders. Please make it easy to use for elderly "
+    "customers too. We need it launched soon before the festival season. "
+    "Can you also add WhatsApp ordering later?"
+)
+
+
+def test_assumed_and_out_of_scope_categories():
+    result = client.post("/api/analyze", json={"request": BAKERY}).json()["result"]
+    assert result["counts"]["assumed"] >= 3
+    assert result["counts"]["out_of_scope"] == 1
+    out = [r for r in result["requirements"] if r["type"] == "out_of_scope"]
+    assert "WhatsApp ordering later" in out[0]["evidence"]
+    assumed = [r for r in result["requirements"] if r["type"] == "assumed"]
+    # Assumed items are never auto-confirmed: pending + a confirm question.
+    assert all(r["status"] == "pending" for r in assumed)
+    assumed_qs = [q for q in result["questions"] if q["kind"] == "assumed"]
+    assert len(assumed_qs) == len(assumed)
+    assert all("Confirm" in q["options"][0] for q in assumed_qs)
+    # Debate records dissent; dependencies flag orphans honestly.
+    assert result["debate"]["dissent"]
+    stages = {e["stage"] for e in result["debate"]["transcript"]}
+    assert {"proposer", "challenge", "rebuttal", "verdict"} <= stages
+    assert result["risk"]["caveat"].startswith("Indicative only")
+
+
+def test_qa_grounded_with_citations():
+    project = client.post("/api/analyze", json={"request": BAKERY}).json()["project"]
+    response = client.post(
+        "/api/qa", json={"project": project, "question": "How will customers pay?"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert "UPI" in body["answer"]
+    assert body["citations"]
+    assert any(c["evidence"] in BAKERY for c in body["citations"] if c["evidence"])
+
+    unknown = client.post(
+        "/api/qa",
+        json={"project": project, "question": "What is the quantum teleportation plan?"},
+    ).json()
+    assert "does not cover" in unknown["answer"]
+    assert client.post("/api/qa", json={"project": project, "question": ""}).status_code == 400
+
+
+def test_scope_creep_radar():
+    project = client.post("/api/analyze", json={"request": BAKERY}).json()["project"]
+    body = client.post(
+        "/api/scope-creep",
+        json={
+            "project": project,
+            "message": "Also add WhatsApp ordering now please. "
+                       "And customers pay by UPI online. "
+                       "We also need a loyalty points programme with tiers.",
+        },
+    ).json()
+    verdicts = {item["verdict"] for item in body["flagged"]}
+    assert "previously-deferred" in verdicts
+    assert "out-of-baseline" in verdicts
+    assert any(item["verdict"] == "already-covered" for item in body["covered"])
+
+
+def test_what_if_and_risk_endpoints():
+    project = client.post("/api/analyze", json={"request": BAKERY}).json()["project"]
+    body = client.post(
+        "/api/what-if",
+        json={"project": project, "selected": ["add_mobile", "add_multilingual"]},
+    ).json()
+    assert body["projected"]["scopeItems"] > body["baseline"]["scopeItems"]
+    assert body["projected"]["complexityPoints"] > body["baseline"]["complexityPoints"]
+    assert body["newDependencies"]
+
+    dropped = client.post(
+        "/api/what-if", json={"project": project, "selected": ["drop_admin"]}
+    ).json()
+    assert dropped["projected"]["scopeItems"] < dropped["baseline"]["scopeItems"]
+
+    risk = client.post("/api/risk", json={"project": project}).json()
+    assert 0 <= risk["readinessScore"] <= 100
+    assert risk["complexity"] in ("Low", "Medium", "High")
+    assert {r["area"] for r in risk["risks"]} <= {
+        "Scope", "Timeline", "Technical", "Dependency"
+    }
+
+
+def test_brief_has_17_sections():
+    from backend import intelligence
+
+    project = client.post("/api/analyze", json={"request": BAKERY}).json()["project"]
+    sections = intelligence.brief_sections(project)
+    assert len(sections) == 17
+    assert [s["number"] for s in sections] == list(range(1, 18))
+    assert sections[0]["title"] == "Project overview"
+    assert sections[6]["title"] == "Out of scope"
+    assert any("WhatsApp" in line for line in sections[6]["lines"])
+    assert sections[16]["title"] == "Decision & approval record"
+    assert any("SHA-256 ledger" in line for line in sections[16]["lines"])
+    # Unknowns are marked honestly.
+    assert any("TBD" in line for s in sections for line in s["lines"])
+
+
+def test_pdf_contains_17_sections():
+    project = client.post("/api/analyze", json={"request": BAKERY}).json()["project"]
+    response = client.post("/api/brief/pdf", json={"project": project})
+    assert response.status_code == 200
+    assert response.content.startswith(b"%PDF")
+    assert len(response.content) > 3000
