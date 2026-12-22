@@ -6,11 +6,17 @@
 
 ### Six Gemini AI agents that turn vague client requests into structured, evidence-backed project briefs — before a single line of code is written.
 
+[![React](https://img.shields.io/badge/React.js-61dafb?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-646cff?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-38bdf8?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![shadcn/ui](https://img.shields.io/badge/shadcn%2Fui-000000?style=for-the-badge&logo=shadcnui&logoColor=white)](https://ui.shadcn.com/)
 [![Gemini AI](https://img.shields.io/badge/AI-Google%20Gemini-7c6cff?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-1c3c3c?style=for-the-badge&logo=langchain&logoColor=white)](https://www.langchain.com/langgraph)
+[![MongoDB](https://img.shields.io/badge/MongoDB-47a248?style=for-the-badge&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com/)
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES2022-f7df1e?style=for-the-badge&logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![SHA-256](https://img.shields.io/badge/Ledger-SHA--256-3ddc97?style=for-the-badge&logo=letsencrypt&logoColor=white)](#-tamper-evident-decision-ledger)
-[![Hackathon](https://img.shields.io/badge/Hackathon-Round%202-ff6b7a?style=for-the-badge&logo=github&logoColor=white)](#)
+
+**Main stack: React.js · Vite · Tailwind CSS · shadcn/ui** &nbsp;|&nbsp; Python · FastAPI · LangGraph · Google Gemini API · MongoDB · Redis · WebSockets · SHA-256 · ReportLab
 
 **Paste a real client request → agents analyse it → clarify what's unclear → approve → download the brief.**
 No login. No setup. Works end-to-end in the browser.
@@ -88,32 +94,24 @@ Every agent step and human decision is appended to a **SHA-256 hash-chained ledg
 
 ## 🧰 Tech stack
 
-### Implemented in this repository
+### ⭐ Main stack
 
-| Layer | Technology | Why |
+| Layer | Technology | Role |
 |---|---|---|
-| 🤖 AI agents | **Google Gemini API** (`gemini-2.5-flash`) | Fast, structured JSON output for multi-agent analysis |
-| ⚙️ Backend | **Vercel Serverless Functions** (Node.js) | API key stays server-side; zero servers to manage |
-| 🎨 Frontend | **HTML5 · CSS3 · Vanilla JavaScript** | No build step, instant load, bento-grid dark UI |
-| 🔐 Integrity | **SHA-256** (Web Crypto API) | Hash-chained, tamper-evident decision ledger |
-| 💾 Storage | **localStorage** | Saved projects per browser, works offline after load |
-| 📄 Export | **Print-to-PDF + Markdown** | Clean brief in one tap |
-| 🚀 Hosting | **Vercel** | Git-based deploys with HTTPS |
+| 🎨 Frontend | **React.js · Vite · Tailwind CSS · shadcn/ui** | Component-based bento-grid dashboard, fast dev/build tooling, utility-first styling with accessible UI components |
+| ⚙️ Backend | **Python · FastAPI** | High-performance APIs for projects, requirement processing and user interactions |
+| 🕸 Agent orchestration | **LangGraph** | Supervisory multi-agent graph coordinating the six specialised agents |
+| 🤖 AI integration | **Google Gemini API** | Requirement extraction, ambiguity detection and technical evaluation |
+| 🗄 Database | **MongoDB** | Projects, requirement versions, agent activity and decision history |
+| ⚡ Caching / coordination | **Redis** | Task coordination and caching for agent workflows |
+| 🔴 Real-time | **WebSockets** | Live agent activity and clarification updates |
+| 🔐 Integrity | **SHA-256** | Tamper-evident, hash-chained activity ledger |
+| 📄 PDF generation | **ReportLab** | Downloadable structured project briefs |
+| 🛠 Tooling | **Git · GitHub · VS Code** | Version control and development |
 
-### Production roadmap (proposed architecture)
+### This Round 2 build
 
-| Layer | Technology |
-|---|---|
-| Frontend | React.js · Vite · Tailwind CSS · shadcn/ui |
-| Backend | Python · FastAPI |
-| Agent orchestration | LangGraph (supervisory multi-agent graph) |
-| AI integration | Google Gemini API |
-| Database | MongoDB |
-| Caching / task coordination | Redis |
-| Real-time communication | WebSockets |
-| Integrity verification | SHA-256 hash-chained ledger |
-| PDF generation | ReportLab |
-| Tooling | Git · GitHub · VS Code |
+The deployed Round 2 product in this repository runs the same workflow end-to-end today: **Google Gemini API** (`gemini-2.5-flash`) agents behind a **Vercel serverless** backend (API key stays server-side), a bento-grid dark frontend, **SHA-256** ledger via the Web Crypto API, per-browser saved projects, and copy / Markdown / print-to-PDF brief export — hosted on **Vercel** with Git-based deploys.
 
 ---
 
