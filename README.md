@@ -75,16 +75,18 @@ BriefBuddy uses a **hierarchical multi-agent architecture**: a Supervisor coordi
 
 ## ✨ Features
 
-- 🤖 **Real Gemini AI analysis** — serverless agent orchestration with structured JSON output
+- 🤖 **Real Gemini AI analysis** — six agents orchestrated as a **LangGraph** `StateGraph` in a **FastAPI** backend, structured JSON output
 - 🧾 **Evidence-backed requirements** — every confirmed item quotes the client's exact words
 - 💬 **Interactive clarification** — unclear/missing items become questions with one-tap options (or type the client's exact answer)
 - ✋ **Human approval workflow** — approve, edit inline, or reject any requirement
 - 🛠 **Tech-stack recommendations** — matched to detected features (payments → Razorpay, booking → notifications, …)
 - ⛓ **Tamper-evident ledger** — SHA-256 hash chain over every analysis, answer and approval, with one-tap **Verify chain**
-- 📄 **Exportable brief** — copy to clipboard, download Markdown, or print to PDF
-- 💾 **Saved projects** — pick up any brief later, stored per-browser
-- 🛟 **Never breaks** — if the Gemini key is missing or the API is down, a built-in analysis engine completes the same workflow
-- 🌑 **Bento Grid + Dark Mode UI** — responsive, mobile-first, no build step
+- 📄 **Exportable brief** — copy to clipboard, download Markdown, or download a real **ReportLab-generated PDF**
+- 💾 **Saved projects** — persisted in **MongoDB** when configured, always mirrored in browser localStorage
+- 🔴 **Live agent progress** — **WebSocket** streaming shows each agent as it runs (with automatic HTTP fallback)
+- ⚡ **Redis caching** — repeat analyses are served from cache; progress events publish to Redis pub/sub
+- 🛟 **Never breaks** — if Gemini/MongoDB/Redis aren't configured, graceful fallbacks complete the same workflow
+- 🌑 **Bento Grid + Dark Mode UI** — React + Tailwind + shadcn/ui, responsive and mobile-first
 
 ## ⛓ Tamper-evident decision ledger
 
@@ -109,9 +111,9 @@ Every agent step and human decision is appended to a **SHA-256 hash-chained ledg
 | 📄 PDF generation | **ReportLab** | Downloadable structured project briefs |
 | 🛠 Tooling | **Git · GitHub · VS Code** | Version control and development |
 
-### This Round 2 build
+### How it runs on Vercel
 
-The deployed Round 2 product in this repository runs the same workflow end-to-end today: **Google Gemini API** (`gemini-2.5-flash`) agents behind a **Vercel serverless** backend (API key stays server-side), a bento-grid dark frontend, **SHA-256** ledger via the Web Crypto API, per-browser saved projects, and copy / Markdown / print-to-PDF brief export — hosted on **Vercel** with Git-based deploys.
+One repository, one deployment: the **React + Vite** frontend builds to static assets, and the **FastAPI** backend runs as a Python Vercel Function (`api/index.py`) — the API key and database credentials stay server-side in environment variables. WebSocket agent-progress streaming works on Vercel's Fluid compute; the frontend automatically falls back to the HTTP analyse endpoint if a socket can't connect, and to a built-in analysis engine if the backend is unreachable, so the workflow always completes for judges.
 
 ---
 
@@ -121,34 +123,52 @@ The deployed Round 2 product in this repository runs the same workflow end-to-en
 git clone https://github.com/jeevan0354/BriefBuddy.git
 cd BriefBuddy
 
-# With the Gemini agent (recommended):
-GEMINI_API_KEY=your_key_here npx vercel dev
+# Backend — FastAPI + LangGraph (terminal 1)
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # add your GEMINI_API_KEY (optional but recommended)
+uvicorn backend.main:app --reload --port 8000
 
-# Or without a key — the built-in fallback engine runs the full workflow:
-npx serve .
+# Frontend — React + Vite (terminal 2)
+npm install
+npm run dev            # http://localhost:5173, /api proxied to FastAPI
 ```
 
-Get a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+Get a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Without a key (or MongoDB/Redis), the built-in fallback engine, in-memory store and localStorage keep the full workflow working.
 
 ## ▲ Deploy on Vercel
 
-1. Import this repository at [vercel.com/new](https://vercel.com/new) — root directory = repository root, no build command.
+1. Import this repository at [vercel.com/new](https://vercel.com/new) — root directory = repository root. Vercel auto-detects the Vite frontend build and the Python FastAPI function (`api/index.py`); `vercel.json` wires `/api/*` to FastAPI and everything else to the SPA.
 2. In **Settings → Environment Variables**, add:
    - `GEMINI_API_KEY` — your key from Google AI Studio *(never commit this to GitHub)*
    - `GEMINI_MODEL` — optional, defaults to `gemini-2.5-flash`
+   - `MONGODB_URI` — optional, e.g. a MongoDB Atlas connection string
+   - `REDIS_URL` — optional, e.g. an Upstash Redis URL
 3. Deploy. Every push to `main` redeploys automatically.
 
 ## 📁 Project structure
 
 ```
 BriefBuddy/
-├── index.html          # Bento-grid dark UI shell
-├── styles.css          # Dark mode design system + print/PDF styles
-├── app.js              # UI logic: analyse, clarify, approve, ledger, export
-├── engine.js           # Built-in fallback analysis engine + SHA-256 ledger
+├── index.html                  # Vite entry
+├── src/                        # ⚛️ React frontend
+│   ├── App.jsx                 #   Bento-grid dark UI: analyse → clarify → approve → brief
+│   ├── components/ui/          #   shadcn/ui components (button, card, badge, tabs…)
+│   └── lib/                    #   API/WebSocket client, SHA-256 ledger, fallback engine
+├── backend/                    # 🐍 Python + FastAPI backend
+│   ├── main.py                 #   REST + WebSocket endpoints (/api/*)
+│   ├── agents.py               #   🕸 LangGraph StateGraph — the six agents
+│   ├── gemini_client.py        #   🤖 Google Gemini API (structured JSON)
+│   ├── fallback_engine.py      #   Deterministic analysis fallback
+│   ├── store.py                #   MongoDB projects + Redis cache/pub-sub
+│   ├── ledger.py               #   SHA-256 hash-chained decision ledger
+│   └── pdf.py                  #   📄 ReportLab PDF brief generation
 ├── api/
-│   └── analyze.js      # 🤖 Gemini multi-agent serverless function
-└── assets/             # README banner, preview & architecture artwork
+│   └── index.py                # ▲ Vercel Python entrypoint (FastAPI app)
+├── tests/                      # Backend test suite (pytest)
+├── requirements.txt            # Python dependencies
+├── vercel.json                 # Vite build + /api routing
+└── assets/                     # README banner, preview & architecture artwork
 ```
 
 ## 🔐 Security notes

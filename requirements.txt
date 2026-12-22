@@ -1,0 +1,13 @@
+# BriefBuddy backend — Python 3.12, FastAPI + LangGraph + Gemini.
+# Every external integration (Gemini / MongoDB / Redis) is optional at
+# runtime: without its env var the app falls back gracefully.
+fastapi>=0.115
+uvicorn[standard]>=0.32
+pydantic>=2.9
+httpx>=0.27
+langgraph>=0.2.60
+langchain-core>=0.3
+pymongo>=4.10
+redis>=5.2
+reportlab>=4.2
+websockets>=13

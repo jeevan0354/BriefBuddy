@@ -1,166 +1,27 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BriefBuddy — Turn vague client requests into structured project briefs</title>
-<meta name="description" content="BriefBuddy analyses a real client request into confirmed, unclear and missing requirements, with clarification questions, approvals, tech recommendations and a tamper-evident ledger.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230a0a0f'/%3E%3Crect x='16' y='16' width='30' height='30' rx='8' fill='%236e6ef2'/%3E%3Crect x='54' y='16' width='30' height='30' rx='8' fill='%2322c58b'/%3E%3Crect x='16' y='54' width='30' height='30' rx='8' fill='%23f2b04e'/%3E%3Crect x='54' y='54' width='30' height='30' rx='8' fill='%23e8e8f0'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css">
-</head>
-<body>
-<header class="topbar">
-  <a class="brand" href="#" id="brandHome" aria-label="BriefBuddy home">
-    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-    <span>BriefBuddy</span>
-  </a>
-  <nav class="topnav">
-    <button class="btn btn-ghost" id="navNew" type="button">New project</button>
-    <button class="btn btn-ghost" id="navSaved" type="button">Saved projects</button>
-  </nav>
-</header>
-
-<main>
-  <!-- ============ HOME / ANALYSE ============ -->
-  <section id="viewHome">
-    <div class="hero">
-      <p class="eyebrow">AI multi-agent requirement analysis</p>
-      <h1>Vague client request in.<br><span class="grad">Structured project brief out.</span></h1>
-      <p class="lede">Paste a real client request. BriefBuddy’s agents split it into confirmed, unclear and missing requirements — with evidence quotes, clarification questions, tech recommendations and a tamper-evident decision ledger.</p>
-    </div>
-
-    <div class="bento">
-      <div class="cell cell-input">
-        <label for="requestInput" class="cell-title">Client request</label>
-        <textarea id="requestInput" rows="9" placeholder="Paste the client’s actual message here — for example what they want built, for whom, by when, and any features they mentioned…"></textarea>
-        <div class="input-row">
-          <span class="hint" id="charHint">Analysed by BriefBuddy's Gemini AI agents. Projects are saved in this browser.</span>
-          <button class="btn btn-primary" id="analyseBtn" type="button">Analyse request</button>
-        </div>
-        <p class="error" id="inputError" role="alert" hidden></p>
-      </div>
-
-      <div class="cell cell-stat stat-confirmed">
-        <span class="stat-num">Confirmed</span>
-        <p>Concrete requirements extracted sentence-by-sentence, each backed by an evidence quote from the original text.</p>
-      </div>
-      <div class="cell cell-stat stat-unclear">
-        <span class="stat-num">Unclear</span>
-        <p>Ambiguous wording like “modern”, “fast” or “soon” flagged, with a clarification question and answer options.</p>
-      </div>
-      <div class="cell cell-stat stat-missing">
-        <span class="stat-num">Missing</span>
-        <p>Decisions the client never mentioned — deadline, budget, platform, payments, design — surfaced before they become disputes.</p>
-      </div>
-      <div class="cell cell-wide">
-        <h2 class="cell-title">Six specialised Gemini agents</h2>
-        <div class="agents">
-          <div class="agent"><strong>Supervisor</strong><span>Coordinates the analysis</span></div>
-          <div class="agent"><strong>Requirements</strong><span>Extracts confirmed scope</span></div>
-          <div class="agent"><strong>Ambiguity</strong><span>Flags vague wording</span></div>
-          <div class="agent"><strong>Missing Info</strong><span>Finds undecided items</span></div>
-          <div class="agent"><strong>Tech Advisor</strong><span>Matches stack to features</span></div>
-          <div class="agent"><strong>Evidence Auditor</strong><span>Quotes + hash-chained ledger</span></div>
-        </div>
-      </div>
-      <div class="cell cell-ledger">
-        <h2 class="cell-title">Tamper-evident ledger</h2>
-        <p>Every analysis, answer and approval is recorded in a SHA-256 hash chain. Change any past entry and verification fails.</p>
-      </div>
-      <div class="cell cell-brief">
-        <h2 class="cell-title">Final brief</h2>
-        <p>Approve what’s right, answer what’s unclear, then copy or download a clean project brief as PDF.</p>
-      </div>
-    </div>
-
-    <section class="saved" id="savedSection">
-      <h2>Saved projects</h2>
-      <div id="savedList" class="saved-grid"></div>
-      <p class="empty" id="savedEmpty">No saved projects yet. Analyse a client request above and it will be saved here in this browser.</p>
-    </section>
-  </section>
-
-  <!-- ============ WORKSPACE ============ -->
-  <section id="viewWorkspace" hidden>
-    <div class="ws-head">
-      <div>
-        <button class="btn btn-ghost btn-small" id="backBtn" type="button">← All projects</button>
-        <h1 id="wsTitle">Project</h1>
-        <p class="lede" id="wsSummary"></p>
-        <div class="chips" id="wsFeatures"></div>
-      </div>
-    </div>
-
-    <div class="bento bento-stats">
-      <button class="cell stat-tile tile-confirmed" type="button" data-filter="confirmed">
-        <span class="tile-num" id="countConfirmed">0</span><span class="tile-label">Confirmed</span>
-      </button>
-      <button class="cell stat-tile tile-unclear" type="button" data-filter="unclear">
-        <span class="tile-num" id="countUnclear">0</span><span class="tile-label">Unclear</span>
-      </button>
-      <button class="cell stat-tile tile-missing" type="button" data-filter="missing">
-        <span class="tile-num" id="countMissing">0</span><span class="tile-label">Missing</span>
-      </button>
-      <button class="cell stat-tile tile-approved" type="button" data-filter="approved">
-        <span class="tile-num" id="countApproved">0</span><span class="tile-label">Approved</span>
-      </button>
-      <div class="cell stat-tile tile-progress">
-        <span class="tile-num" id="countProgress">0%</span><span class="tile-label">Questions answered</span>
-      </div>
-    </div>
-
-    <div class="tabs" role="tablist">
-      <button class="tab active" type="button" data-tab="requirements" role="tab">Requirements</button>
-      <button class="tab" type="button" data-tab="clarify" role="tab">Clarify <span class="tab-badge" id="clarifyBadge"></span></button>
-      <button class="tab" type="button" data-tab="ledger" role="tab">Ledger</button>
-      <button class="tab" type="button" data-tab="brief" role="tab">Brief</button>
-    </div>
-
-    <div class="tab-panel" id="panel-requirements">
-      <div class="filter-row" id="filterRow">
-        <button class="chip active" type="button" data-filter="all">All</button>
-        <button class="chip" type="button" data-filter="confirmed">Confirmed</button>
-        <button class="chip" type="button" data-filter="unclear">Unclear</button>
-        <button class="chip" type="button" data-filter="missing">Missing</button>
-        <button class="chip" type="button" data-filter="approved">Approved</button>
-        <button class="chip" type="button" data-filter="rejected">Rejected</button>
-      </div>
-      <div id="reqList" class="req-list"></div>
-      <p class="empty" id="reqEmpty" hidden>Nothing in this view.</p>
-    </div>
-
-    <div class="tab-panel" id="panel-clarify" hidden>
-      <p class="panel-intro">Answer these with the client. Each answer is written into the brief and recorded in the ledger.</p>
-      <div id="questionList" class="req-list"></div>
-      <p class="empty" id="questionEmpty" hidden>No clarification questions — the request covered everything we check for.</p>
-    </div>
-
-    <div class="tab-panel" id="panel-ledger" hidden>
-      <div class="ledger-head">
-        <p class="panel-intro">SHA-256 hash-chained record of analysis, answers and approvals.</p>
-        <button class="btn btn-primary btn-small" id="verifyBtn" type="button">Verify chain</button>
-      </div>
-      <p class="verify-result" id="verifyResult" role="status"></p>
-      <div id="ledgerList" class="ledger-list"></div>
-    </div>
-
-    <div class="tab-panel" id="panel-brief" hidden>
-      <div class="brief-actions">
-        <button class="btn btn-primary btn-small" id="copyBriefBtn" type="button">Copy brief</button>
-        <button class="btn btn-ghost btn-small" id="downloadBriefBtn" type="button">Download (.md)</button>
-        <button class="btn btn-ghost btn-small" id="printBriefBtn" type="button">Download PDF (print)</button>
-        <span class="hint" id="copyHint" role="status"></span>
-      </div>
-      <article class="brief" id="briefContent"></article>
-    </div>
-  </section>
-</main>
-
-<footer>
-  <p>BriefBuddy — evidence-backed project briefs. Analysis runs locally in your browser; saved projects stay on this device.</p>
-</footer>
-
-<script src="engine.js"></script>
-<script src="app.js"></script>
-</body>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BriefBuddy — Turn vague client requests into structured project briefs</title>
+    <meta
+      name="description"
+      content="BriefBuddy analyses a real client request into confirmed, unclear and missing requirements, with clarification questions, approvals, tech recommendations and a tamper-evident ledger."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230a0a0f'/%3E%3Crect x='16' y='16' width='30' height='30' rx='8' fill='%236e6ef2'/%3E%3Crect x='54' y='16' width='30' height='30' rx='8' fill='%2322c58b'/%3E%3Crect x='16' y='54' width='30' height='30' rx='8' fill='%23f2b04e'/%3E%3Crect x='54' y='54' width='30' height='30' rx='8' fill='%23e8e8f0'/%3E%3C/svg%3E"
+    />
+    <style>
+      /* Avoid a white flash before the bundle loads. */
+      html,
+      body {
+        background: #08080d;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
 </html>

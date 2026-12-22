@@ -1,0 +1,119 @@
+"""Pydantic models for the BriefBuddy API contract.
+
+The analysis-result shape is the contract shared by the LangGraph
+agents, the REST/WebSocket API and the frontend:
+
+    {title, summary, features: [str],
+     requirements: [{id, type, status, title, detail, evidence}],
+     questions:    [{id, requirementId, kind, question, options, answer}],
+     tech:         [{area, choice, reason}],
+     counts:       {confirmed, unclear, missing},
+     source, model?}
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+RequirementType = Literal["confirmed", "unclear", "missing"]
+
+
+class AnalyzeRequest(BaseModel):
+    """POST /api/analyze body (also the WebSocket message shape)."""
+
+    request: str = ""
+
+
+class Requirement(BaseModel):
+    id: str
+    type: RequirementType
+    status: str = "pending"
+    title: str
+    detail: str = ""
+    evidence: str = ""
+
+
+class Question(BaseModel):
+    id: str
+    requirementId: str
+    kind: Literal["unclear", "missing"]
+    question: str
+    options: list[str] = Field(default_factory=list)
+    answer: str = ""
+
+
+class TechRecommendation(BaseModel):
+    area: str
+    choice: str
+    reason: str = ""
+
+
+class Counts(BaseModel):
+    confirmed: int = 0
+    unclear: int = 0
+    missing: int = 0
+
+
+class AnalysisResult(BaseModel):
+    title: str
+    summary: str = ""
+    features: list[str] = Field(default_factory=list)
+    requirements: list[Requirement] = Field(default_factory=list)
+    questions: list[Question] = Field(default_factory=list)
+    tech: list[TechRecommendation] = Field(default_factory=list)
+    counts: Counts = Field(default_factory=Counts)
+    source: str = ""
+    model: Optional[str] = None
+
+
+class LedgerEntry(BaseModel):
+    index: int
+    ts: str
+    action: str
+    detail: str = ""
+    prevHash: str
+    hash: str
+
+
+class Project(BaseModel):
+    """A saved BriefBuddy project.
+
+    Extra fields are allowed so the frontend can round-trip its own
+    state (answers, approvals, notes…) through PUT /api/projects/{id}
+    without the backend dropping anything.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    title: str = "Untitled project"
+    request: str = ""
+    summary: str = ""
+    features: list[str] = Field(default_factory=list)
+    requirements: list[dict[str, Any]] = Field(default_factory=list)
+    questions: list[dict[str, Any]] = Field(default_factory=list)
+    tech: list[dict[str, Any]] = Field(default_factory=list)
+    counts: dict[str, Any] = Field(default_factory=dict)
+    source: str = ""
+    model: Optional[str] = None
+    ledger: list[dict[str, Any]] = Field(default_factory=list)
+    createdAt: str = ""
+    updatedAt: str = ""
+
+
+class LedgerVerifyRequest(BaseModel):
+    ledger: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class LedgerVerifyResult(BaseModel):
+    valid: bool
+    checked: int
+    brokenAt: int
+
+
+class PdfRequest(BaseModel):
+    """POST /api/brief/pdf body — a full project dict."""
+
+    project: dict[str, Any] = Field(default_factory=dict)

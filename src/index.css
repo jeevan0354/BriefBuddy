@@ -1,0 +1,95 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * BriefBuddy is dark-only by design (bento palette), so the shadcn/ui
+ * CSS variables below carry the dark values directly on :root.
+ */
+@layer base {
+  :root {
+    --background: 240 30% 4%; /* #08080d */
+    --foreground: 240 20% 96%; /* #f2f2f7 */
+    --card: 240 24% 8%; /* ~#12121b */
+    --card-foreground: 240 20% 96%;
+    --popover: 240 24% 10%;
+    --popover-foreground: 240 20% 96%;
+    --primary: 240 80% 69%; /* #6e6ef2 */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 20% 14%;
+    --secondary-foreground: 240 20% 96%;
+    --muted: 240 18% 12%;
+    --muted-foreground: 240 10% 67%; /* #a1a1b3 */
+    --accent: 240 18% 16%;
+    --accent-foreground: 240 20% 96%;
+    --destructive: 0 79% 69%; /* #f26e6e */
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 14% 18%;
+    --input: 240 14% 20%;
+    --ring: 240 80% 69%;
+    --radius: 20px;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply text-foreground antialiased;
+    background:
+      radial-gradient(900px 500px at 15% -5%, rgba(110, 110, 242, 0.16), transparent 60%),
+      radial-gradient(800px 500px at 90% 0%, rgba(34, 197, 139, 0.1), transparent 60%),
+      #08080d;
+    font-family:
+      -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, Roboto,
+      Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background: rgba(110, 110, 242, 0.45);
+  }
+}
+
+@layer components {
+  /* Bento cell surface used across home + workspace. */
+  .bento-cell {
+    @apply rounded-bento border border-white/[0.08] p-[22px] transition-colors duration-200;
+    background: linear-gradient(160deg, #161624, #12121b);
+  }
+  .bento-cell:hover {
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+
+  .gradient-text {
+    background: linear-gradient(90deg, #6e6ef2, #22c58b);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+/* Print: only the brief article (PDF print fallback). */
+@media print {
+  body {
+    background: #fff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  #brief-article {
+    max-width: none !important;
+    border-radius: 0 !important;
+    padding: 10px !important;
+    box-shadow: none !important;
+  }
+}
