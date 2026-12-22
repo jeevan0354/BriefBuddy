@@ -1,5 +1,7 @@
-/* BriefBuddy UI. All state lives in this browser (localStorage).
-   Analysis comes from engine.js — deterministic, no external APIs. */
+/* BriefBuddy UI. Saved projects live in this browser (localStorage).
+   Analysis runs through the Gemini agent at /api/analyze when it is
+   configured; otherwise it falls back to the built-in engine.js so
+   the workflow always completes. */
 (function () {
   "use strict";
   var E = window.BriefBuddyEngine;
@@ -105,14 +107,57 @@
     var text = $("requestInput").value.trim();
     var err = $("inputError");
     err.hidden = true;
-    var result;
-    try {
-      result = E.analyzeRequest(text);
-    } catch (e) {
-      err.textContent = e.message;
+    if (text.length < 20) {
+      err.textContent = "Please paste a fuller client request (at least a couple of sentences) so there is something real to analyse.";
       err.hidden = false;
       return;
     }
+    var btn = $("analyseBtn");
+    var btnLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Gemini agents analysing…";
+    analyseWithGemini(text)
+      .then(function (result) { finishAnalysis(text, result); })
+      .catch(function () {
+        // Gemini not configured or unavailable: built-in engine fallback.
+        try {
+          var result = E.analyzeRequest(text);
+          result.source = "built-in engine (Gemini fallback)";
+          finishAnalysis(text, result);
+        } catch (e) {
+          err.textContent = e.message;
+          err.hidden = false;
+        }
+      })
+      .then(function () {
+        btn.disabled = false;
+        btn.textContent = btnLabel;
+      });
+  }
+
+  function analyseWithGemini(text) {
+    var controller = window.AbortController ? new AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () { controller.abort(); }, 45000) : null;
+    return fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ request: text }),
+      signal: controller ? controller.signal : undefined
+    }).then(function (res) {
+      if (timer) clearTimeout(timer);
+      if (!res.ok) throw new Error("Gemini agent unavailable (" + res.status + ")");
+      return res.json();
+    }).then(function (result) {
+      if (!result || !Array.isArray(result.requirements) || !result.requirements.length) {
+        throw new Error("Gemini agent returned no requirements");
+      }
+      result.source = "Gemini AI agent" + (result.model ? " (" + result.model + ")" : "");
+      return result;
+    });
+  }
+
+  function finishAnalysis(text, result) {
     var project = {
       id: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
       title: result.title,
@@ -129,7 +174,8 @@
     state.projects.push(project);
     E.addLedgerEntry(project.ledger, "Analysis completed",
       result.counts.confirmed + " confirmed, " + result.counts.unclear + " unclear, " +
-      result.counts.missing + " missing from the submitted client request.")
+      result.counts.missing + " missing from the submitted client request. Analysed by " +
+      (result.source || "BriefBuddy agents") + ".")
       .then(function () { saveProjects(); });
     saveProjects();
     $("requestInput").value = "";
@@ -140,7 +186,7 @@
   function updateCharHint() {
     var n = $("requestInput").value.trim().length;
     $("charHint").textContent = n === 0
-      ? "Runs entirely in your browser. Nothing is uploaded."
+      ? "Analysed by BriefBuddy's Gemini AI agents. Projects are saved in this browser."
       : n + " characters" + (n < 20 ? " — add a bit more detail to analyse." : " — ready to analyse.");
   }
 
