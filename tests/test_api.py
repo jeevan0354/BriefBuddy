@@ -52,7 +52,13 @@ def test_analyze_fallback_without_gemini_key():
 
     types = {req["type"] for req in result["requirements"]}
     assert {"confirmed", "unclear", "missing", "assumed"} <= types
-    assert types <= {"confirmed", "unclear", "missing", "assumed", "out_of_scope"}
+    # Seven categories: the original five plus contradictory + suggested.
+    assert types <= {"confirmed", "unclear", "missing", "assumed",
+                     "out_of_scope", "contradictory", "suggested"}
+    assert result["counts"]["suggested"] >= 1
+    assert result["source_type"] == "deterministic"
+    assert all(req["review_status"] == "Pending"
+               for req in result["requirements"])
     assert result["counts"]["confirmed"] >= 1
     assert result["counts"]["unclear"] >= 1
     assert result["counts"]["missing"] >= 1
@@ -71,7 +77,7 @@ def test_analyze_fallback_without_gemini_key():
 
     # Evidence quotes must be verbatim; missing items have none.
     for req in result["requirements"]:
-        if req["type"] == "missing":
+        if req["type"] in ("missing", "suggested"):
             assert req["evidence"] == ""
         elif req["evidence"]:
             assert req["evidence"] in REQUEST

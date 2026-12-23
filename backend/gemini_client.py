@@ -25,6 +25,7 @@ FALLBACK_MODEL = "gemini-2.0-flash"
 TIMEOUT_SECONDS = 60.0
 
 _last_model_used: Optional[str] = None
+_last_usage: dict[str, Any] = {}
 
 
 class GeminiUnavailable(Exception):
@@ -44,6 +45,16 @@ def current_model() -> str:
 def last_model_used() -> str:
     """Model that last answered successfully (or the configured one)."""
     return _last_model_used or current_model()
+
+
+def last_usage() -> dict[str, Any]:
+    """Token usage reported by the last successful Gemini response.
+
+    Keys mirror the API's ``usageMetadata`` (promptTokenCount,
+    candidatesTokenCount, totalTokenCount); empty when the provider
+    did not report usage — callers must not invent numbers.
+    """
+    return dict(_last_usage)
 
 
 def _candidate_models() -> list[str]:
@@ -85,6 +96,14 @@ async def _call_model(
         error.status_code = response.status_code  # type: ignore[attr-defined]
         raise error
     data = response.json()
+    usage = data.get("usageMetadata")
+    if isinstance(usage, dict):
+        _last_usage.clear()
+        _last_usage.update(
+            {k: usage[k] for k in
+             ("promptTokenCount", "candidatesTokenCount", "totalTokenCount")
+             if isinstance(usage.get(k), (int, float))}
+        )
     candidates = data.get("candidates") or []
     parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
     text = "".join(part.get("text", "") for part in parts)
@@ -106,6 +125,7 @@ async def call_json(system: str, user: str, schema: dict[str, Any]) -> dict[str,
     when no key is configured or every candidate model fails.
     """
     global _last_model_used
+    _last_usage.clear()  # never attribute a previous call's usage
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise GeminiUnavailable("GEMINI_API_KEY is not configured")

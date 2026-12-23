@@ -20,7 +20,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-CATEGORIES = ("confirmed", "unclear", "missing", "assumed", "out_of_scope")
+CATEGORIES = ("confirmed", "unclear", "missing", "assumed", "out_of_scope",
+              "contradictory", "suggested")
 
 # --------------------------------------------------------------- text utils
 
@@ -176,6 +177,8 @@ def build_debate(requirements, questions, tech, features) -> dict[str, Any]:
     missing = _by_type(requirements, "missing")
     assumed = _by_type(requirements, "assumed")
     out = _by_type(requirements, "out_of_scope")
+    contradictory = _by_type(requirements, "contradictory")
+    suggested = _by_type(requirements, "suggested")
     transcript: list[dict[str, Any]] = []
 
     def add(stage, agent, message, ids=None):
@@ -208,6 +211,14 @@ def build_debate(requirements, questions, tech, features) -> dict[str, Any]:
             f"“{_truncate(req['title'], 80)}” is implied, not stated. It stays Assumed/Risky — "
             "never upgraded to Confirmed without human approval.",
             [req["id"]])
+    for req in contradictory[:2]:
+        add("challenge", "Evidence Auditor",
+            f"Contradiction: “{_truncate(req['title'], 80)}” — both sides are quoted from the client; a human must pick one before either enters the baseline.",
+            [req["id"]])
+    if suggested:
+        add("challenge", "Supervisor",
+            f"{counts['suggested']} suggested item(s) are BriefBuddy proposals, not client scope — they stay Suggested until a human adopts them.",
+            [r["id"] for r in suggested[:5]])
     if out:
         add("challenge", "Supervisor",
             f"{counts['out_of_scope']} item(s) were explicitly deferred/excluded by the client. "
@@ -337,6 +348,7 @@ def risk_assessment(requirements, questions, features) -> dict[str, Any]:
     readiness -= counts["unclear"] * 3
     readiness -= counts["missing"] * 2
     readiness -= counts["assumed"] * 3
+    readiness -= counts["contradictory"] * 5
     readiness -= round(max(0, len(questions) - answered) * 0.5)
     readiness += min(15, approved * 2 + answered * 1)
     readiness = max(5, min(98, readiness))
@@ -353,6 +365,9 @@ def risk_assessment(requirements, questions, features) -> dict[str, Any]:
         risk("Scope", "High", f"{counts['unclear']} unclear items — vague wording will become rework if not clarified.")
     elif counts["unclear"]:
         risk("Scope", "Medium", f"{counts['unclear']} unclear item(s) need concrete decisions.")
+    if counts["contradictory"]:
+        risk("Scope", "High",
+             f"{counts['contradictory']} contradictory item(s) state conflicting requirements — resolve before build.")
     if counts["assumed"]:
         risk("Scope", "High" if counts["assumed"] >= 4 else "Medium",
              f"{counts['assumed']} assumed/risky item(s) are implied but unapproved — classic scope-creep source.")
@@ -538,6 +553,9 @@ def _req_lines(items, answers=None):
             lines.append(f"  Client answer: {answers[str(req.get('id'))]}")
         if req.get("evidence"):
             lines.append(f"  Evidence: “{req['evidence']}”")
+        if req.get("conflicts_with_evidence"):
+            lines.append(
+                f"  Conflicting evidence: “{req['conflicts_with_evidence']}”")
     return lines or ["None recorded."]
 
 
@@ -555,6 +573,8 @@ def brief_sections(project: dict[str, Any]) -> list[dict[str, Any]]:
     missing = _by_type(requirements, "missing")
     assumed = _by_type(requirements, "assumed")
     out = _by_type(requirements, "out_of_scope")
+    contradictory = _by_type(requirements, "contradictory")
+    suggested = _by_type(requirements, "suggested")
     risk = project.get("risk") if isinstance(project.get("risk"), dict) else \
         risk_assessment(requirements, questions, features)
     deps = project.get("dependencies") if isinstance(project.get("dependencies"), dict) else \
@@ -576,7 +596,12 @@ def brief_sections(project: dict[str, Any]) -> list[dict[str, Any]]:
     sections.append([users_answer] if users_answer else
                     ["TBD — target users/personas not yet confirmed (see open questions)."])
     sections.append(_req_lines(confirmed, answers))
-    open_lines = _req_lines(unclear, answers)
+    open_lines = _req_lines(unclear, answers) if unclear else []
+    if contradictory:
+        open_lines.append("Contradictory items (conflicting client statements — resolve before build):")
+        open_lines += _req_lines(contradictory, answers)
+    if not open_lines:
+        open_lines = ["None recorded."]
     for q in questions:
         if not str(q.get("answer") or "").strip():
             open_lines.append(f"Open question: {q.get('question','')}")
@@ -606,6 +631,8 @@ def brief_sections(project: dict[str, Any]) -> list[dict[str, Any]]:
     feature_lines = [f"Must: {r.get('title','')}" for r in confirmed[:10]]
     feature_lines += [f"Should (assumed, needs approval): {r.get('title','')}" for r in assumed[:5]]
     feature_lines += [f"Could (unclear, needs decision): {r.get('title','')}" for r in unclear[:5]]
+    feature_lines += [f"Suggested by BriefBuddy (not client scope, adopt explicitly): {r.get('title','')}" for r in suggested[:5]]
+    feature_lines += [f"Blocked (contradictory, resolve first): {r.get('title','')}" for r in contradictory[:5]]
     sections.append(feature_lines or ["TBD — no confirmed features yet."])
     sections.append([f"{t.get('area','')}: {t.get('choice','')} — {t.get('reason','')}"
                      for t in tech] or ["TBD — tech recommendations pending."])
@@ -629,7 +656,11 @@ def brief_sections(project: dict[str, Any]) -> list[dict[str, Any]]:
                    for r in risk.get("risks") or []]
     risk_lines.append(str(risk.get("caveat", "")))
     sections.append(risk_lines)
-    sections.append(_req_lines(assumed, answers) if assumed else
+    assumption_lines = _req_lines(assumed, answers) if assumed else []
+    if suggested:
+        assumption_lines.append("Suggested items (BriefBuddy proposals, not agreed scope):")
+        assumption_lines += _req_lines(suggested, answers)
+    sections.append(assumption_lines or
                      ["No assumptions logged — implied needs will appear here for approval."])
     checklist = [f"☐ {r.get('title','')}" for r in confirmed]
     checklist += [f"☐ Answered: {q.get('question','')} → {q.get('answer')}"
@@ -650,3 +681,307 @@ def brief_sections(project: dict[str, Any]) -> list[dict[str, Any]]:
 
     return [{"number": i + 1, "title": BRIEF_SECTION_TITLES[i], "lines": sections[i]}
             for i in range(17)]
+
+
+# ============================================================ LLM intelligence
+# Gemini is the intelligence layer across proposal generation, the
+# Virtual Boardroom, change-impact analysis, quality generation and
+# debate. Every Gemini path routes through llm_structured() below and
+# has a deterministic fallback; callers label each output
+# source="gemini" | "deterministic".
+#
+# Routing order (defensive — backend/llm_gateway.py is built
+# concurrently and may not exist yet):
+#   1. backend.llm_gateway — assumed interface:
+#        gateway.generate_structured(system, user, schema_model)
+#            -> (obj, metadata)
+#      where `gateway` is an LLMGateway instance/class or module-level
+#      generate_structured; sync or async; obj is a schema_model
+#      instance or a dict validating against it; metadata is a dict
+#      that may carry model / token usage / cost fields.
+#   2. backend.gemini_client.call_json (key only from GEMINI_API_KEY).
+#   3. None -> caller uses its deterministic engine.
+# Structured output is always Pydantic-validated, and evidence
+# references are validated against the real project data
+# (validate_evidence_refs) — fabricated ids/quotes are rejected.
+
+import asyncio as _asyncio
+import inspect as _inspect
+from datetime import datetime, timezone as _timezone
+from typing import Optional as _Optional
+
+
+def now_iso() -> str:
+    return datetime.now(_timezone.utc).isoformat()
+
+
+def normalize_project(project: Any) -> dict[str, Any]:
+    """Accept a flat project or one nesting the analysis under result."""
+    merged = dict(project or {}) if isinstance(project, dict) else {}
+    result = merged.get("result")
+    if isinstance(result, dict):
+        for key, value in result.items():
+            merged.setdefault(key, value)
+    return merged
+
+
+def requirements_of(project: dict[str, Any]) -> list[dict[str, Any]]:
+    return [r for r in normalize_project(project).get("requirements") or []
+            if isinstance(r, dict) and r.get("id")]
+
+
+def questions_of(project: dict[str, Any]) -> list[dict[str, Any]]:
+    return [q for q in normalize_project(project).get("questions") or []
+            if isinstance(q, dict)]
+
+
+def tech_of(project: dict[str, Any]) -> list[dict[str, Any]]:
+    return [t for t in normalize_project(project).get("tech") or []
+            if isinstance(t, dict)]
+
+
+def features_of(project: dict[str, Any]) -> list[str]:
+    return [str(f) for f in normalize_project(project).get("features") or []
+            if str(f).strip()]
+
+
+def by_type(requirements: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    return _by_type(requirements, kind)
+
+
+def validate_evidence_refs(refs: Any, project: dict[str, Any]) -> tuple[list[dict[str, Any]], list[Any]]:
+    """Split LLM evidence refs into (valid, rejected).
+
+    A ref is valid only if its requirement_id exists in the project
+    and, when a quote is supplied, the quote appears verbatim in that
+    requirement's evidence/detail/title or the original request.
+    Fabricated evidence is rejected, never silently kept.
+    """
+    data = normalize_project(project)
+    reqs = {str(r["id"]): r for r in requirements_of(data)}
+    request_text = str(data.get("request") or "")
+    valid: list[dict[str, Any]] = []
+    rejected: list[Any] = []
+    for ref in refs or []:
+        if isinstance(ref, str):
+            ref = {"requirement_id": ref}
+        if not isinstance(ref, dict):
+            rejected.append(ref)
+            continue
+        rid = str(ref.get("requirement_id") or ref.get("requirementId") or ref.get("id") or "")
+        req = reqs.get(rid)
+        if req is None:
+            rejected.append(ref)
+            continue
+        quote = str(ref.get("quote") or ref.get("evidence") or "").strip()
+        if quote:
+            haystacks = [str(req.get("evidence") or ""), str(req.get("detail") or ""),
+                         str(req.get("title") or ""), request_text]
+            if not any(quote in h for h in haystacks):
+                rejected.append(ref)
+                continue
+        valid.append({"requirement_id": rid, "quote": quote or str(req.get("evidence") or "")})
+    return valid, rejected
+
+
+def _gemini_schema(schema_model: Any) -> dict[str, Any]:
+    """Convert a Pydantic model's JSON schema to Gemini's subset."""
+    raw = schema_model.model_json_schema()
+    defs = raw.pop("$defs", {}) or {}
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                name = str(node["$ref"]).rsplit("/", 1)[-1]
+                return resolve(defs.get(name, {}))
+            out = {}
+            for key, value in node.items():
+                if key in ("title", "default", "additionalProperties", "examples"):
+                    continue
+                if key == "anyOf":
+                    non_null = [v for v in value if v != {"type": "null"}]
+                    if len(non_null) == 1:
+                        return resolve(non_null[0])
+                out[key] = resolve(value)
+            return out
+        if isinstance(node, list):
+            return [resolve(v) for v in node]
+        return node
+
+    return resolve(raw)
+
+
+def _meta_from_gateway(metadata: Any) -> dict[str, Any]:
+    meta = dict(metadata) if isinstance(metadata, dict) else {}
+    usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+    return {
+        "source": "gemini",
+        "provider": meta.get("provider", "llm_gateway"),
+        "model": meta.get("model"),
+        "tokens": meta.get("tokens", usage.get("total_tokens", usage.get("totalTokens"))),
+        "input_tokens": meta.get("input_tokens", usage.get("input_tokens", usage.get("promptTokenCount"))),
+        "output_tokens": meta.get("output_tokens", usage.get("output_tokens", usage.get("candidatesTokenCount"))),
+        # Cost only when the gateway actually reports it — never invented.
+        "cost": meta.get("cost", meta.get("cost_usd")),
+        "cost_usd": meta.get("cost_usd", meta.get("cost")),
+        "cost_basis": meta.get("cost_basis"),
+        "latency_ms": meta.get("latency_ms"),
+        "attempts": meta.get("attempts"),
+        "purpose": meta.get("purpose"),
+        "estimated_input_tokens": meta.get("estimated_input_tokens"),
+        "estimated_output_tokens": meta.get("estimated_output_tokens"),
+        "injection_suspected": meta.get("injection_suspected"),
+        "evidence_blanked": meta.get("evidence_blanked"),
+    }
+
+
+async def llm_structured(system: str, user: str, schema_model: Any,
+                         purpose: str = "intelligence") -> tuple[_Optional[Any], dict[str, Any]]:
+    """One structured Gemini call via gateway -> gemini_client -> None.
+
+    Returns (validated_obj_or_None, metadata). Metadata always carries
+    source="gemini"|"deterministic"; token/cost fields are populated
+    only when the provider reports them (gemini_client does not, so
+    they stay None there — honestly unknown, not fabricated).
+    """
+    # 1) Centralised LLMGateway, imported defensively.
+    try:
+        import importlib
+
+        llm_gateway = importlib.import_module("backend.llm_gateway")
+    except Exception:
+        llm_gateway = None  # type: ignore
+    if llm_gateway is not None:
+        try:
+            gateway = getattr(llm_gateway, "gateway", None) \
+                or getattr(llm_gateway, "LLMGateway", None) \
+                or llm_gateway
+            if _inspect.isclass(gateway):
+                gateway = gateway()
+            generate = getattr(gateway, "generate_structured", None)
+            if generate is not None:
+                try:
+                    result = generate(system, user, schema_model, purpose=purpose)
+                except TypeError:
+                    result = generate(system, user, schema_model)
+                if _inspect.isawaitable(result):
+                    result = await result
+                obj, metadata = result if isinstance(result, tuple) else (result, {})
+                if obj is not None:
+                    if not isinstance(obj, schema_model):
+                        obj = schema_model.model_validate(obj)
+                    return obj, _meta_from_gateway(metadata)
+        except Exception:
+            pass  # fall through to gemini_client / deterministic
+
+    # 2) Direct Gemini client (key only from GEMINI_API_KEY env).
+    try:
+        from . import gemini_client
+
+        if gemini_client.is_configured():
+            raw = await gemini_client.call_json(system, user, _gemini_schema(schema_model))
+            obj = schema_model.model_validate(raw)
+            usage = gemini_client.last_usage() if hasattr(gemini_client, "last_usage") else {}
+            return obj, {
+                "source": "gemini", "provider": "gemini_client",
+                "model": gemini_client.last_model_used(), "purpose": purpose,
+                "tokens": usage.get("totalTokenCount"),
+                "input_tokens": usage.get("promptTokenCount"),
+                "output_tokens": usage.get("candidatesTokenCount"),
+                "cost": None, "cost_usd": None, "latency_ms": None,
+                "note": "cost unknown without configured price env vars",
+            }
+    except Exception:
+        pass
+
+    # 3) Deterministic fallback is the caller's job.
+    return None, {"source": "deterministic", "provider": None, "model": None,
+                  "tokens": None, "input_tokens": None, "output_tokens": None,
+                  "cost": None, "latency_ms": None}
+
+
+def project_context(project: dict[str, Any], max_chars: int = 9000) -> str:
+    """Compact, synthetic-safe context block for LLM prompts.
+
+    Only the project's own analysis data (ids, titles, types, evidence
+    quotes, questions/answers, tech, features) — the model is told to
+    cite requirement ids from this list and nothing else.
+    """
+    data = normalize_project(project)
+    lines = [f"Project title: {data.get('title') or 'Untitled project'}",
+             f"Summary: {data.get('summary') or 'Pending/TBD'}"]
+    if data.get("request"):
+        lines.append(f"Original client request: {data['request']}")
+    if features_of(data):
+        lines.append("Features: " + "; ".join(features_of(data)))
+    lines.append("Requirements (cite ONLY these ids; quote evidence verbatim):")
+    for req in requirements_of(data):
+        line = f"- [{req.get('id')}] ({req.get('type')}/{req.get('status', 'pending')}) {req.get('title', '')}"
+        if req.get("detail"):
+            line += f" — {req['detail']}"
+        if req.get("evidence"):
+            line += f' Evidence: "{req["evidence"]}"'
+        lines.append(line)
+    for q in questions_of(data):
+        answer = str(q.get("answer") or "").strip()
+        lines.append(f"Question [{q.get('id')}] for {q.get('requirementId')}: "
+                     f"{q.get('question', '')} Answer: {answer or 'unanswered'}")
+    for t in tech_of(data):
+        lines.append(f"Tech: {t.get('area', '')}: {t.get('choice', '')} — {t.get('reason', '')}")
+    return "\n".join(lines)[:max_chars]
+
+
+LLM_GROUNDING_RULES = (
+    "You are part of BriefBuddy, an evidence-backed project-brief system. "
+    "Use ONLY the project data supplied. Cite requirement ids exactly as "
+    "given and quote evidence verbatim; never invent requirements, dates, "
+    "budgets, prices, users or decisions. Anything unknown must be stated "
+    "as 'Pending/TBD'. Output structured arguments only — no chain-of-thought. "
+    "Your output is advisory; human approval is never granted by you."
+)
+
+
+async def build_debate_with_gemini(requirements, questions, tech, features,
+                                   project: _Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Debate Arena transcript: Gemini-enriched when available.
+
+    Falls back to the deterministic build_debate(); every transcript
+    entry's requirementIds are validated against real ids, and entries
+    citing only fabricated ids are dropped. (Wiring into agents/main
+    is owned by the engineer modifying those files.)
+    """
+    from pydantic import BaseModel, Field
+
+    class DebateEntry(BaseModel):
+        stage: str
+        agent: str
+        message: str
+        requirementIds: list[str] = Field(default_factory=list)
+
+    class DebateOut(BaseModel):
+        transcript: list[DebateEntry]
+        verdict: str
+        dissent: list[str] = Field(default_factory=list)
+
+    deterministic = build_debate(requirements, questions, tech, features)
+    data = normalize_project(project or {"requirements": requirements,
+                                         "questions": questions, "tech": tech,
+                                         "features": features})
+    obj, meta = await llm_structured(
+        LLM_GROUNDING_RULES + " Stage a bounded agent debate (proposer, "
+        "challenge, rebuttal, verdict) about this brief.",
+        project_context(data), DebateOut, purpose="debate")
+    if obj is None or not obj.transcript:
+        return {**deterministic, "source": "deterministic", "llm": meta}
+    real_ids = {str(r.get("id")) for r in requirements}
+    transcript = []
+    for entry in obj.transcript[:20]:
+        ids = [i for i in entry.requirementIds if i in real_ids]
+        if entry.requirementIds and not ids:
+            continue  # cited only fabricated ids — reject the entry
+        transcript.append({"stage": entry.stage, "agent": entry.agent,
+                           "message": entry.message, "requirementIds": ids})
+    if not transcript:
+        return {**deterministic, "source": "deterministic", "llm": meta}
+    return {"transcript": transcript, "verdict": obj.verdict,
+            "dissent": obj.dissent, "source": "gemini", "llm": meta}

@@ -17,7 +17,14 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-RequirementType = Literal["confirmed", "unclear", "missing", "assumed", "out_of_scope"]
+RequirementType = Literal[
+    "confirmed", "unclear", "missing", "assumed", "out_of_scope",
+    "contradictory", "suggested",
+]
+ReviewStatus = Literal[
+    "Pending", "Accepted", "Rejected", "Modified", "Deferred", "Approved",
+]
+Role = Literal["owner", "editor", "viewer"]
 
 
 class AnalyzeRequest(BaseModel):
@@ -27,9 +34,17 @@ class AnalyzeRequest(BaseModel):
 
 
 class Requirement(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     id: str
     type: RequirementType
-    status: str = "pending"
+    status: str = "pending"  # legacy workflow field (backward compat)
+    # Human review classification, separate from `type` and `status`.
+    review_status: ReviewStatus = "Pending"
+    reviewStatus: ReviewStatus = "Pending"
+    version: int = 1
+    versions: list[dict[str, Any]] = Field(default_factory=list)
+    source: str = "deterministic"  # "gemini" | "deterministic"
     title: str
     detail: str = ""
     evidence: str = ""
@@ -38,7 +53,7 @@ class Requirement(BaseModel):
 class Question(BaseModel):
     id: str
     requirementId: str
-    kind: Literal["unclear", "missing", "assumed"]
+    kind: Literal["unclear", "missing", "assumed", "contradictory", "suggested"]
     question: str
     options: list[str] = Field(default_factory=list)
     answer: str = ""
@@ -56,6 +71,8 @@ class Counts(BaseModel):
     missing: int = 0
     assumed: int = 0
     out_of_scope: int = 0
+    contradictory: int = 0
+    suggested: int = 0
 
 
 class AnalysisResult(BaseModel):
@@ -70,7 +87,10 @@ class AnalysisResult(BaseModel):
     dependencies: dict[str, Any] = Field(default_factory=dict)
     risk: dict[str, Any] = Field(default_factory=dict)
     source: str = ""
+    source_type: str = "deterministic"  # "gemini" | "deterministic" | "mixed"
     model: Optional[str] = None
+    agent_sources: dict[str, str] = Field(default_factory=dict)
+    llm: dict[str, Any] = Field(default_factory=dict)
 
 
 class LedgerEntry(BaseModel):
@@ -146,3 +166,49 @@ class WhatIfRequest(BaseModel):
 
     project: dict[str, Any] = Field(default_factory=dict)
     selected: list[str] = Field(default_factory=list)
+
+
+# ------------------------------------------------------------- platform
+
+class RegisterRequest(BaseModel):
+    email: str = ""
+    password: str = ""
+    name: str = ""
+
+
+class LoginRequest(BaseModel):
+    email: str = ""
+    password: str = ""
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = ""
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: str = ""
+
+
+class MemberInviteRequest(BaseModel):
+    email: str = ""
+    role: Role = "viewer"
+
+
+class RequirementReviewRequest(BaseModel):
+    status: ReviewStatus = "Pending"
+    edited_text: str = ""
+    reviewer: str = ""
+
+
+class DiscoverySessionRequest(BaseModel):
+    domain: str = "other"
+    project_id: Optional[str] = None
+    analysis: Optional[dict[str, Any]] = None
+    project: Optional[dict[str, Any]] = None
+    literacy: str = "plain"
+    use_gemini: bool = True
+
+
+class DiscoveryAnswerRequest(BaseModel):
+    question_id: str = ""
+    answer: str = ""

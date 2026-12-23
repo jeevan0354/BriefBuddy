@@ -7,7 +7,7 @@
  * with or without the backend/Gemini.
  */
 
-export const CATEGORIES = ["confirmed", "unclear", "missing", "assumed", "out_of_scope"];
+export const CATEGORIES = ["confirmed", "unclear", "missing", "assumed", "out_of_scope", "contradictory", "suggested"];
 
 export const CATEGORY_LABELS = {
   confirmed: "Confirmed",
@@ -15,6 +15,8 @@ export const CATEGORY_LABELS = {
   missing: "Missing",
   assumed: "Assumed / Risky",
   out_of_scope: "Out of Scope",
+  contradictory: "Contradictory",
+  suggested: "Suggested",
   approved: "Approved",
   rejected: "Rejected",
   all: "All",
@@ -153,6 +155,8 @@ export function buildDebate(requirements, questions, tech, features) {
   const missing = byType(requirements, "missing");
   const assumed = byType(requirements, "assumed");
   const out = byType(requirements, "out_of_scope");
+  const contradictory = byType(requirements, "contradictory");
+  const suggested = byType(requirements, "suggested");
   const transcript = [];
   const add = (stage, agent, message, ids = []) =>
     transcript.push({ stage, agent, message, requirementIds: ids });
@@ -482,6 +486,7 @@ function reqLines(items, answers = {}) {
     lines.push(line);
     if (answers[req.id]) lines.push(`  Client answer: ${answers[req.id]}`);
     if (req.evidence) lines.push(`  Evidence: “${req.evidence}”`);
+    if (req.conflicts_with_evidence) lines.push(`  Conflicting evidence: “${req.conflicts_with_evidence}”`);
   }
   return lines.length ? lines : ["None recorded."];
 }
@@ -499,6 +504,8 @@ export function briefSections(project) {
   const missing = byType(requirements, "missing");
   const assumed = byType(requirements, "assumed");
   const out = byType(requirements, "out_of_scope");
+  const contradictory = byType(requirements, "contradictory");
+  const suggested = byType(requirements, "suggested");
   const risk = project.risk && project.risk.risks
     ? project.risk : riskAssessment(requirements, questions, features);
   const deps = project.dependencies && project.dependencies.edges
@@ -522,7 +529,12 @@ export function briefSections(project) {
     ? [usersAnswer]
     : ["TBD — target users/personas not yet confirmed (see open questions)."]);
   sections.push(reqLines(confirmed, answers));
-  const openLines = reqLines(unclear, answers);
+  const openLines = unclear.length ? reqLines(unclear, answers) : [];
+  if (contradictory.length) {
+    openLines.push("Contradictory items (conflicting client statements — resolve before build):");
+    openLines.push(...reqLines(contradictory, answers));
+  }
+  if (!openLines.length) openLines.push("None recorded.");
   for (const q of questions) {
     if (!String(q.answer || "").trim()) openLines.push(`Open question: ${q.question}`);
   }
@@ -545,6 +557,8 @@ export function briefSections(project) {
     ...confirmed.slice(0, 10).map((r) => `Must: ${r.title}`),
     ...assumed.slice(0, 5).map((r) => `Should (assumed, needs approval): ${r.title}`),
     ...unclear.slice(0, 5).map((r) => `Could (unclear, needs decision): ${r.title}`),
+    ...suggested.slice(0, 5).map((r) => `Suggested by BriefBuddy (not client scope, adopt explicitly): ${r.title}`),
+    ...contradictory.slice(0, 5).map((r) => `Blocked (contradictory, resolve first): ${r.title}`),
   ];
   sections.push(featureLines.length ? featureLines : ["TBD — no confirmed features yet."]);
   sections.push(tech.length
@@ -565,7 +579,12 @@ export function briefSections(project) {
     ...(risk.risks || []).map((r) => `[${r.area} · ${r.level}] ${r.detail}`),
     risk.caveat || "",
   ]);
-  sections.push(assumed.length ? reqLines(assumed, answers)
+  const assumptionLines = assumed.length ? reqLines(assumed, answers) : [];
+  if (suggested.length) {
+    assumptionLines.push("Suggested items (BriefBuddy proposals, not agreed scope):");
+    assumptionLines.push(...reqLines(suggested, answers));
+  }
+  sections.push(assumptionLines.length ? assumptionLines
     : ["No assumptions logged — implied needs will appear here for approval."]);
   sections.push([
     ...confirmed.map((r) => `☐ ${r.title}`),

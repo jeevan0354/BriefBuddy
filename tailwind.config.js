@@ -57,7 +57,9 @@ export default {
         assumed: "#c084fc",
         outofscope: "#94a3b8",
         approved: "#4ea8f2",
-        faint: "#6e6e82",
+        contradictory: "#f472b6",
+        suggested: "#38bdf8",
+        faint: "#a3a3b8", // >=4.5:1 on ink/cell backgrounds
       },
       borderRadius: {
         lg: "var(--radius)",

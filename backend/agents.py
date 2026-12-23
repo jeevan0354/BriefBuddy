@@ -15,9 +15,13 @@ request (invented quotes are blanked), dedupes, reassigns ids
 (``c1…/u1…/m1…``), relinks questions (``q1…``), caps counts and
 computes the final summary + source label.
 
-Gemini is called through ``gemini_client.call_json`` (module attribute
-lookup at call time) so tests can monkeypatch
-``backend.gemini_client.call_json``.
+Gemini is called through the centralised
+:mod:`backend.llm_gateway` (retry/backoff/circuit breaker, injection
+safeguards, structured validation, token/cost metadata), which in
+turn resolves ``gemini_client.call_json`` at call time so tests can
+monkeypatch ``backend.gemini_client.call_json``. Every agent slice is
+labelled gemini|deterministic; contradictory/suggested slices are
+deterministic rules (see fallback_engine).
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from typing import Any, AsyncIterator, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from . import fallback_engine, gemini_client, intelligence
+from . import fallback_engine, gemini_client, intelligence, llm_gateway
 
 # --------------------------------------------------------------------- state
 
@@ -44,8 +48,11 @@ class AnalysisState(TypedDict, total=False):
     dependencies: dict[str, Any]
     risk: dict[str, Any]
     source: str
+    source_type: str
+    llm: dict[str, Any]
     model: Optional[str]
     agent_sources: dict[str, str]  # node name -> "gemini" | "fallback"
+    llm_calls: list[dict[str, Any]]  # per-agent gateway metadata
     progress: list[str]
 
 
@@ -58,8 +65,8 @@ NODE_MESSAGES = {
     "evidence_auditor": "Evidence Auditor is verifying every quote…",
 }
 
-CAPS = {"confirmed": 12, "unclear": 12, "missing": 13, "assumed": 8, "out_of_scope": 8}
-MAX_QUESTIONS = 30
+CAPS = {"confirmed": 12, "unclear": 12, "missing": 13, "assumed": 8, "out_of_scope": 8, "contradictory": 8, "suggested": 6}
+MAX_QUESTIONS = 40
 MAX_TECH = 10
 
 _BASE_RULES = (
@@ -90,13 +97,26 @@ def _progress(state: AnalysisState, node: str) -> list[str]:
     return list(state.get("progress") or []) + [node]
 
 
+def _llm_record(state: AnalysisState, meta: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(state.get("llm_calls") or []) + [meta]
+
+
+async def _gemini(system: str, task: str, schema: dict[str, Any],
+                  purpose: str, request: str):
+    """One gateway call: task = instructions, request = untrusted data."""
+    return await llm_gateway.gateway.generate_structured(
+        system, task, schema=schema, purpose=purpose,
+        untrusted_content=request, evidence_source_text=request,
+    )
+
+
 # ------------------------------------------------------------------- schemas
 
 _REQ_ITEM = {
     "type": "OBJECT",
     "properties": {
         "id": {"type": "STRING"},
-        "type": {"type": "STRING", "enum": ["confirmed", "unclear", "missing", "assumed", "out_of_scope"]},
+        "type": {"type": "STRING", "enum": ["confirmed", "unclear", "missing", "assumed", "out_of_scope", "contradictory", "suggested"]},
         "title": {"type": "STRING"},
         "detail": {"type": "STRING"},
         "evidence": {"type": "STRING"},
@@ -109,7 +129,7 @@ _QUESTION_ITEM = {
     "properties": {
         "id": {"type": "STRING"},
         "requirementId": {"type": "STRING"},
-        "kind": {"type": "STRING", "enum": ["unclear", "missing", "assumed"]},
+        "kind": {"type": "STRING", "enum": ["unclear", "missing", "assumed", "contradictory", "suggested"]},
         "question": {"type": "STRING"},
         "options": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
@@ -235,18 +255,16 @@ async def supervisor_node(state: AnalysisState) -> dict[str, Any]:
     """Scope the request: title, provisional summary, feature labels."""
     request = state["request"]
     used_gemini = False
+    meta = llm_gateway.deterministic_metadata("supervisor")
     try:
-        raw = await gemini_client.call_json(
+        raw, meta = await _gemini(
             _BASE_RULES
             + " You are the Supervisor agent: coordinate the analysis, name "
             "the project and detect its feature scope.",
-            _user_prompt(
-                request,
-                "Give this project a short title, a 1-2 sentence summary of "
-                "what the client wants, and the list of detected features "
-                "(e.g. 'Online payments', 'Bookings / appointments').",
-            ),
-            SUPERVISOR_SCHEMA,
+            "Give this project a short title, a 1-2 sentence summary of "
+            "what the client wants, and the list of detected features "
+            "(e.g. 'Online payments', 'Bookings / appointments').",
+            SUPERVISOR_SCHEMA, "supervisor", request,
         )
         title = _str(raw.get("title"), 80)
         features = [
@@ -264,9 +282,13 @@ async def supervisor_node(state: AnalysisState) -> dict[str, Any]:
         used_gemini = True
     except Exception:
         result = fallback_engine.supervisor_slice(request)
+    if not used_gemini and meta.get("source") == "gemini":
+        meta = llm_gateway.deterministic_metadata(
+            "supervisor", "Gemini slice empty/invalid; deterministic fallback")
     return {
         **result,
         "agent_sources": _mark(state, "supervisor", used_gemini),
+        "llm_calls": _llm_record(state, meta),
         "progress": _progress(state, "supervisor"),
     }
 
@@ -275,18 +297,16 @@ async def requirements_node(state: AnalysisState) -> dict[str, Any]:
     """Extract CONFIRMED requirements with verbatim evidence quotes."""
     request = state["request"]
     used_gemini = False
+    meta = llm_gateway.deterministic_metadata("requirements")
     try:
-        raw = await gemini_client.call_json(
+        raw, meta = await _gemini(
             _BASE_RULES
             + " You are the Requirements agent: extract only CONFIRMED "
             "requirements — concrete things the client explicitly asked for.",
-            _user_prompt(
-                request,
-                "List the confirmed requirements (type 'confirmed', ids "
-                "c1, c2, …). Each needs a short title, a one-sentence detail "
-                "and an evidence quote copied exactly from the request.",
-            ),
-            CONFIRMED_SCHEMA,
+            "List the confirmed requirements (type 'confirmed', ids "
+            "c1, c2, …). Each needs a short title, a one-sentence detail "
+            "and an evidence quote copied exactly from the request.",
+            CONFIRMED_SCHEMA, "requirements", request,
         )
         confirmed = _clean_requirements(raw.get("requirements"), "confirmed")
         if not confirmed:
@@ -294,9 +314,13 @@ async def requirements_node(state: AnalysisState) -> dict[str, Any]:
         used_gemini = True
     except Exception:
         confirmed = fallback_engine.confirmed_slice(request)
+    if not used_gemini and meta.get("source") == "gemini":
+        meta = llm_gateway.deterministic_metadata(
+            "requirements", "Gemini slice empty/invalid; deterministic fallback")
     return {
         "requirements": list(state.get("requirements") or []) + confirmed,
         "agent_sources": _mark(state, "requirements", used_gemini),
+        "llm_calls": _llm_record(state, meta),
         "progress": _progress(state, "requirements"),
     }
 
@@ -311,11 +335,10 @@ async def _question_slice_node(
 ) -> dict[str, Any]:
     request = state["request"]
     used_gemini = False
+    meta = llm_gateway.deterministic_metadata(node)
     try:
-        raw = await gemini_client.call_json(
-            _BASE_RULES + role,
-            _user_prompt(request, task),
-            SLICE_WITH_QUESTIONS_SCHEMA,
+        raw, meta = await _gemini(
+            _BASE_RULES + role, task, SLICE_WITH_QUESTIONS_SCHEMA, node, request,
         )
         requirements = _clean_requirements(raw.get("requirements"), kind)
         questions = _clean_questions(raw.get("questions"), kind)
@@ -328,10 +351,14 @@ async def _question_slice_node(
     except Exception:
         slice_result = fallback(request)
         requirements, questions = slice_result["requirements"], slice_result["questions"]
+    if not used_gemini and meta.get("source") == "gemini":
+        meta = llm_gateway.deterministic_metadata(
+            node, "Gemini slice empty/invalid; deterministic fallback")
     return {
         "requirements": list(state.get("requirements") or []) + requirements,
         "questions": list(state.get("questions") or []) + questions,
         "agent_sources": _mark(state, node, used_gemini),
+        "llm_calls": _llm_record(state, meta),
         "progress": _progress(state, node),
     }
 
@@ -385,8 +412,9 @@ async def tech_advisor_node(state: AnalysisState) -> dict[str, Any]:
     """Recommend a practical stack matched to the detected features."""
     request = state["request"]
     used_gemini = False
+    meta = llm_gateway.deterministic_metadata("tech_advisor")
     try:
-        raw = await gemini_client.call_json(
+        raw, meta = await _gemini(
             _BASE_RULES
             + " You are the Tech Advisor agent: recommend a practical tech "
             "stack matched to the detected features. Prefer this stack where "
@@ -394,13 +422,10 @@ async def tech_advisor_node(state: AnalysisState) -> dict[str, Any]:
             "Python FastAPI backend, LangGraph + Google Gemini for AI "
             "agents, MongoDB database, Redis cache/pub-sub, WebSockets for "
             "real-time, ReportLab for PDF documents, Vercel hosting.",
-            _user_prompt(
-                request,
-                "Detected features: "
-                + (", ".join(state.get("features") or []) or "none detected")
-                + ". Recommend 4-8 technologies as {area, choice, reason}.",
-            ),
-            TECH_SCHEMA,
+            "Detected features: "
+            + (", ".join(state.get("features") or []) or "none detected")
+            + ". Recommend 4-8 technologies as {area, choice, reason}.",
+            TECH_SCHEMA, "tech_advisor", request,
         )
         tech = _clean_tech(raw.get("tech"))
         if not tech:
@@ -408,9 +433,13 @@ async def tech_advisor_node(state: AnalysisState) -> dict[str, Any]:
         used_gemini = True
     except Exception:
         tech = fallback_engine.tech_slice(request, state.get("features"))
+    if not used_gemini and meta.get("source") == "gemini":
+        meta = llm_gateway.deterministic_metadata(
+            "tech_advisor", "Gemini slice empty/invalid; deterministic fallback")
     return {
         "tech": tech,
         "agent_sources": _mark(state, "tech_advisor", used_gemini),
+        "llm_calls": _llm_record(state, meta),
         "progress": _progress(state, "tech_advisor"),
     }
 
@@ -424,7 +453,10 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
     """
     request = state["request"]
     prefix = {"confirmed": "c", "unclear": "u", "missing": "m",
-              "assumed": "a", "out_of_scope": "o"}
+              "assumed": "a", "out_of_scope": "o",
+              "contradictory": "x", "suggested": "s"}
+    type_source_node = {"confirmed": "requirements", "unclear": "ambiguity",
+                        "missing": "missing_info"}
     counters = {kind: 0 for kind in prefix}
     # Assumed/Risky + Out of Scope always run deterministically so both
     # the Gemini and fallback paths produce all five categories.
@@ -436,6 +468,16 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
         input_questions += assumed["questions"]
     if not any(r.get("type") == "out_of_scope" for r in input_requirements):
         input_requirements += intelligence.out_of_scope_slice(request)
+    # Contradictory (both sides stated) + Suggested (from missing/
+    # assumed) always run deterministically and are labelled as such.
+    if not any(r.get("type") == "contradictory" for r in input_requirements):
+        contradictory = fallback_engine.contradictory_slice(request)
+        input_requirements += contradictory["requirements"]
+        input_questions += contradictory["questions"]
+    if not any(r.get("type") == "suggested" for r in input_requirements):
+        suggested = fallback_engine.suggested_slice(input_requirements)
+        input_requirements += suggested["requirements"]
+        input_questions += suggested["questions"]
     id_map: dict[str, str] = {}
     seen_titles: set[str] = set()
     requirements: list[dict[str, Any]] = []
@@ -456,9 +498,16 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
         if item.get("id"):
             id_map[str(item["id"])] = new_id
         evidence = _str(item.get("evidence"), 400)
-        if kind == "missing" or (evidence and evidence not in request):
+        if kind in ("missing", "suggested") or (evidence and evidence not in request):
             evidence = ""  # invented / ungrounded quote — blank it
-        requirements.append(
+        node_for_type = type_source_node.get(kind)
+        req_source = (
+            "gemini"
+            if node_for_type
+            and (state.get("agent_sources") or {}).get(node_for_type) == "gemini"
+            else "deterministic"
+        )
+        requirement = fallback_engine.normalize_requirement(
             {
                 "id": new_id,
                 "type": kind,
@@ -466,8 +515,18 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
                 "title": title,
                 "detail": _str(item.get("detail"), 500) or title,
                 "evidence": evidence,
-            }
+            },
+            source=req_source,
         )
+        # Preserve contradiction/suggestion provenance fields verbatim.
+        for extra in ("conflicts_with_evidence", "derived_from"):
+            if item.get(extra):
+                value = _str(item.get(extra), 400)
+                if extra == "conflicts_with_evidence" and value not in request:
+                    value = ""
+                if value:
+                    requirement[extra] = value
+        requirements.append(requirement)
 
     by_id = {req["id"]: req for req in requirements}
     questions: list[dict[str, Any]] = []
@@ -504,7 +563,8 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
     summary = (
         f"Client request analysed into {counts['confirmed']} confirmed, "
         f"{counts['unclear']} unclear, {counts['missing']} missing, "
-        f"{counts['assumed']} assumed/risky and {counts['out_of_scope']} out-of-scope items."
+        f"{counts['assumed']} assumed/risky, {counts['out_of_scope']} out-of-scope, "
+        f"{counts['contradictory']} contradictory and {counts['suggested']} suggested items."
         + (f" Detected scope: {', '.join(features)}." if features else "")
         + " Answer the clarification questions and approve requirements to "
         "lock the brief before development."
@@ -525,13 +585,33 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
             pass
 
     agent_sources = _mark(state, "evidence_auditor", False)
-    any_gemini = any(source == "gemini" for source in agent_sources.values())
+    gemini_nodes = [n for n, src in agent_sources.items() if src == "gemini"]
+    any_gemini = bool(gemini_nodes)
+    all_gemini = len(gemini_nodes) >= 5  # every LLM node used Gemini
     if any_gemini:
         model: Optional[str] = gemini_client.last_model_used()
         source = f"Gemini AI agents via LangGraph ({model})"
     else:
         model = None
         source = "built-in engine via LangGraph (Gemini fallback)"
+    source_type = "gemini" if all_gemini else ("mixed" if any_gemini else "deterministic")
+    llm_calls = list(state.get("llm_calls") or [])
+    costs = [c["cost_usd"] for c in llm_calls if c.get("cost_usd") is not None]
+    llm_summary = {
+        "source": source_type,
+        "provider": "llm_gateway" if any_gemini else None,
+        "model": model,
+        "agent_sources": {
+            node: ("gemini" if src == "gemini" else "deterministic")
+            for node, src in agent_sources.items()
+        },
+        "calls": llm_calls,
+        "total_cost_usd": round(sum(costs), 8) if costs else None,
+        "input_tokens": sum(c["input_tokens"] for c in llm_calls
+                            if c.get("input_tokens") is not None) or None,
+        "output_tokens": sum(c["output_tokens"] for c in llm_calls
+                             if c.get("output_tokens") is not None) or None,
+    }
 
     return {
         "title": state.get("title") or "Untitled project",
@@ -545,8 +625,11 @@ async def evidence_auditor_node(state: AnalysisState) -> dict[str, Any]:
         "dependencies": dependencies,
         "risk": risk,
         "source": source,
+        "source_type": source_type,
         "model": model,
         "agent_sources": agent_sources,
+        "llm_calls": llm_calls,
+        "llm": llm_summary,
         "progress": _progress(state, "evidence_auditor"),
     }
 
@@ -600,7 +683,7 @@ async def _gemini_debate_dependencies(requirements, questions, tech, features,
         ],
         "tech": tech,
     })[:12000]
-    raw = await gemini_client.call_json(
+    raw, _debate_meta = await llm_gateway.gateway.generate_structured(
         _BASE_RULES
         + " You are the Evidence Auditor running the Agent Debate Arena: "
         "agents challenge each other's findings before the human sees them. "
@@ -610,9 +693,9 @@ async def _gemini_debate_dependencies(requirements, questions, tech, features,
         "speaking (Supervisor, Requirements, Ambiguity, Missing Info, Tech "
         "Advisor, Evidence Auditor), grounded in the actual findings; and "
         "(2) dependency edges between requirement ids (depends-on / "
-        "conflicts-with / derived-from) with a short reason each.\n\n"
-        f"FINDINGS:\n{context}",
-        DEBATE_SCHEMA,
+        "conflicts-with / derived-from) with a short reason each, from "
+        "the findings provided as untrusted data.",
+        schema=DEBATE_SCHEMA, purpose="debate", untrusted_content=context,
     )
     transcript = []
     for item in raw.get("transcript") or []:
@@ -686,13 +769,14 @@ def _initial_state(request: str) -> AnalysisState:
         "requirements": [],
         "questions": [],
         "tech": [],
-        "counts": {kind: 0 for kind in intelligence.CATEGORIES},
+        "counts": {kind: 0 for kind in (*intelligence.CATEGORIES, "contradictory", "suggested")},
         "debate": {},
         "dependencies": {},
         "risk": {},
         "source": "",
         "model": None,
         "agent_sources": {},
+        "llm_calls": [],
         "progress": [],
     }
 
@@ -707,11 +791,14 @@ def result_from_state(state: dict[str, Any]) -> dict[str, Any]:
         "questions": state.get("questions") or [],
         "tech": state.get("tech") or [],
         "counts": state.get("counts")
-        or {kind: 0 for kind in intelligence.CATEGORIES},
+        or {kind: 0 for kind in (*intelligence.CATEGORIES, "contradictory", "suggested")},
         "debate": state.get("debate") or {},
         "dependencies": state.get("dependencies") or {},
         "risk": state.get("risk") or {},
         "source": state.get("source") or "",
+        "source_type": state.get("source_type") or "deterministic",
+        "agent_sources": (state.get("llm") or {}).get("agent_sources") or {},
+        "llm": state.get("llm") or {},
     }
     if state.get("model"):
         result["model"] = state["model"]

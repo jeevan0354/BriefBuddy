@@ -18,6 +18,7 @@
  */
 
 import { analyzeRequest as analyzeLocally } from "@/lib/fallbackEngine";
+import { ApiError, apiFetch, authHeaders, downloadBlob, getGuestId, loadAuth, slugify } from "@/lib/http";
 import {
   answerQuestion as answerLocally,
   scopeCreep as scopeCreepLocally,
@@ -32,13 +33,24 @@ function normalizeResult(result, fallbackSource) {
   }
   const requirements = result.requirements.map((r, i) => ({
     id: String(r.id || `r${i + 1}`),
-    type: ["confirmed", "unclear", "missing", "assumed", "out_of_scope"].includes(r.type)
-      ? r.type
+    type: [
+      "confirmed", "unclear", "missing", "assumed", "out_of_scope",
+      "contradictory", "suggested",
+    ].includes(String(r.type || "").toLowerCase())
+      ? String(r.type).toLowerCase()
       : "confirmed",
     status: r.status || "pending",
+    reviewStatus:
+      r.reviewStatus || r.review_status ||
+      (r.status === "approved" ? "Approved" : r.status === "rejected" ? "Rejected" : "Pending"),
     title: String(r.title || "Untitled requirement"),
     detail: String(r.detail || ""),
     evidence: String(r.evidence || ""),
+    ...(r.conflicts_with_evidence
+      ? { conflicts_with_evidence: String(r.conflicts_with_evidence) } : {}),
+    ...(r.source ? { source: String(r.source) } : {}),
+    ...(r.version != null ? { version: r.version } : {}),
+    ...(Array.isArray(r.versions) ? { versions: r.versions } : {}),
   }));
   const counts = {
     confirmed: requirements.filter((r) => r.type === "confirmed").length,
@@ -46,6 +58,8 @@ function normalizeResult(result, fallbackSource) {
     missing: requirements.filter((r) => r.type === "missing").length,
     assumed: requirements.filter((r) => r.type === "assumed").length,
     out_of_scope: requirements.filter((r) => r.type === "out_of_scope").length,
+    contradictory: requirements.filter((r) => r.type === "contradictory").length,
+    suggested: requirements.filter((r) => r.type === "suggested").length,
   };
   return {
     title: String(result.title || "Untitled project"),
@@ -73,7 +87,11 @@ function normalizeResult(result, fallbackSource) {
         : null,
     risk: result.risk && typeof result.risk.readinessScore === "number" ? result.risk : null,
     source: String(result.source || fallbackSource),
+    ...(result.source_type ? { source_type: String(result.source_type) } : {}),
+    ...(result.llm ? { llm: result.llm } : {}),
     ...(result.model ? { model: String(result.model) } : {}),
+    ...(result.fallback != null ? { fallback: Boolean(result.fallback) } : {}),
+    ...(result.provider ? { provider: String(result.provider) } : {}),
   };
 }
 
@@ -107,7 +125,11 @@ function analyzeViaWebSocket(text, onProgress) {
     );
 
     socket.onopen = () => {
-      socket.send(JSON.stringify({ request: text }));
+      const auth = loadAuth();
+      socket.send(JSON.stringify({
+        request: text, guest_id: getGuestId(),
+        ...(auth?.accessToken ? { access_token: auth.accessToken } : {}),
+      }));
     };
     socket.onmessage = (event) => {
       let msg;
@@ -141,7 +163,7 @@ async function analyzeViaHttp(text) {
   try {
     const res = await fetch("/api/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ request: text }),
       signal: controller.signal,
     });
@@ -190,7 +212,7 @@ export async function saveProjectRemote(project) {
     try {
       await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify(project),
         signal: controller.signal,
       });
@@ -219,7 +241,7 @@ export async function downloadPdf(project) {
   try {
     res = await fetch("/api/brief/pdf", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ project }),
       signal: controller.signal,
     });
@@ -254,7 +276,7 @@ async function postJson(path, payload, timeoutMs = 30_000) {
   try {
     const res = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -272,7 +294,8 @@ export async function askBrief(project, question) {
     if (data && data.answer) return data;
     throw new Error("Empty Q&A response");
   } catch {
-    return answerLocally(project, question);
+    const local = answerLocally(project, question);
+    return { ...local, source: local.source || "built-in engine (offline fallback)" };
   }
 }
 
@@ -283,7 +306,8 @@ export async function checkScopeCreep(project, message) {
     if (data && Array.isArray(data.flagged)) return data;
     throw new Error("Empty scope-creep response");
   } catch {
-    return scopeCreepLocally(project.requirements, message);
+    const local = scopeCreepLocally(project.requirements, message);
+    return { ...local, source: local.source || "built-in engine (offline fallback)" };
   }
 }
 
@@ -294,6 +318,216 @@ export async function runWhatIf(project, selected) {
     if (data && data.projected) return data;
     throw new Error("Empty what-if response");
   } catch {
-    return whatIfLocally(project.requirements, project.questions, project.features, selected);
+    const local = whatIfLocally(project.requirements, project.questions, project.features, selected);
+    return { ...local, source: local.source || "built-in engine (offline fallback)" };
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Extended platform APIs (auth-adjacent systems built concurrently).
+ * These THROW ApiError on failure — panels render a labelled
+ * error/fallback state; nothing here fabricates a result. Every
+ * payload is passed through untouched so its `source`/`model` fields
+ * survive for Gemini-vs-fallback labelling in the UI.
+ * ------------------------------------------------------------------ */
+
+export async function getHealth() {
+  return apiFetch("/api/health", { timeoutMs: 10_000 });
+}
+
+/** Upload .txt/.md/.pdf/.docx for server-side text extraction. */
+export async function ingestFile(file) {
+  const form = new FormData();
+  form.append("file", file);
+  const data = await apiFetch("/api/ingest", {
+    method: "POST",
+    body: form,
+    timeoutMs: 60_000,
+  });
+  const text = data?.text ?? data?.content ?? data?.extracted_text ?? "";
+  if (!String(text).trim()) {
+    throw new ApiError("The ingest service returned no readable text from that file.", 0, data);
+  }
+  return { ...data, text: String(text) };
+}
+
+/* Discovery — guided interview */
+export function createDiscoverySession({ domain, analysis, project }) {
+  return apiFetch("/api/discovery/sessions", {
+    method: "POST",
+    body: { domain, analysis, project },
+    timeoutMs: 60_000,
+  });
+}
+
+export function answerDiscoveryQuestion(sessionId, { question_id, answer }) {
+  return apiFetch(`/api/discovery/sessions/${encodeURIComponent(sessionId)}/answer`, {
+    method: "POST",
+    body: { question_id, answer },
+    timeoutMs: 60_000,
+  });
+}
+
+/* Proposal — 24-section document */
+export function generateProposal(project) {
+  return apiFetch("/api/proposal/generate", {
+    method: "POST",
+    body: { project },
+    timeoutMs: 90_000,
+  });
+}
+
+export function saveProposal(proposal, project, humanApproval) {
+  return apiFetch("/api/proposal", {
+    method: "PUT",
+    body: {
+      project_id: project?.id,
+      project,
+      proposal,
+      sections: (proposal?.sections || []).map((s) => ({
+        key: s.key, title: s.title, content: s.content ?? s.body ?? "",
+      })),
+      ...(humanApproval ? { human_approval: humanApproval } : {}),
+    },
+    timeoutMs: 30_000,
+  });
+}
+
+export function regenerateProposalSection({ project, proposal, section_key, section }) {
+  return apiFetch("/api/proposal/section/regenerate", {
+    method: "POST",
+    body: {
+      project, proposal,
+      section: section_key || (typeof section === "string" ? section : section?.key),
+      section_key: section_key || section?.key,
+    },
+    timeoutMs: 90_000,
+  });
+}
+
+/* Boardroom — 7-agent review. REST is authoritative; the WebSocket is
+ * attempted first for live progress with a short no-frame timeout so an
+ * absent/different WS contract degrades to REST quickly. */
+function boardroomViaWebSocket(project, onProgress) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let sawFrame = false;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    let socket;
+    try {
+      socket = new WebSocket(`${protocol}//${window.location.host}/api/ws/boardroom`);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(noFrameTimer);
+      clearTimeout(hardTimer);
+      try { socket.close(); } catch { /* already closed */ }
+      fn(value);
+    };
+    const noFrameTimer = setTimeout(
+      () => finish(reject, new Error("Boardroom stream sent no frames")),
+      8_000
+    );
+    const hardTimer = setTimeout(
+      () => finish(reject, new Error("Boardroom stream timed out")),
+      90_000
+    );
+    socket.onopen = () => {
+      const auth = loadAuth();
+      socket.send(JSON.stringify({
+        project, guest_id: getGuestId(),
+        ...(auth?.accessToken ? { access_token: auth.accessToken } : {}),
+      }));
+    };
+    socket.onmessage = (event) => {
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return; }
+      sawFrame = true;
+      clearTimeout(noFrameTimer);
+      if (msg.type === "progress") {
+        onProgress?.({
+          agent: String(msg.agent || msg.node || ""),
+          message: String(msg.message || msg.detail || msg.action || msg.phase || "Working…"),
+        });
+      } else if (msg.type === "result" && msg.result) {
+        finish(resolve, msg.result);
+      } else if (msg.type === "final" && msg.session) {
+        finish(resolve, msg.session);
+      } else if (msg.type === "error") {
+        finish(reject, new Error(String(msg.error || "Boardroom failed")));
+      } else if (Array.isArray(msg.agents)) {
+        finish(resolve, msg); // bare session object
+      }
+    };
+    socket.onerror = () => finish(reject, new Error("Boardroom stream unavailable"));
+    socket.onclose = () => {
+      if (!sawFrame) finish(reject, new Error("Boardroom stream closed immediately"));
+    };
+  });
+}
+
+export async function createBoardroomSession(project, onProgress) {
+  try {
+    return await boardroomViaWebSocket(project, onProgress);
+  } catch {
+    onProgress?.({ agent: "Boardroom", message: "Live stream unavailable — convening via API…" });
+  }
+  return apiFetch("/api/boardroom/sessions", {
+    method: "POST",
+    body: { project },
+    timeoutMs: 90_000,
+  });
+}
+
+/* Change intelligence */
+export function changeImpact(payload) {
+  return apiFetch("/api/change/impact", { method: "POST", body: payload, timeoutMs: 60_000 });
+}
+export function changeCompare(payload) {
+  return apiFetch("/api/change/compare", { method: "POST", body: payload, timeoutMs: 60_000 });
+}
+export function changeDrift(payload) {
+  return apiFetch("/api/change/drift", { method: "POST", body: payload, timeoutMs: 60_000 });
+}
+
+/* Quality */
+export function generateQuality(project) {
+  return apiFetch("/api/quality/generate", {
+    method: "POST",
+    body: { project },
+    timeoutMs: 90_000,
+  });
+}
+
+/* Reports */
+export function downloadProposalPdf(project, proposal) {
+  return downloadBlob(
+    "/api/reports/proposal/pdf",
+    { project, proposal },
+    `${slugify(project?.title)}-proposal.pdf`
+  );
+}
+
+export function downloadBoardroomPdf(project, boardroom) {
+  return downloadBlob(
+    "/api/reports/boardroom/pdf",
+    { project, boardroom },
+    `${slugify(project?.title)}-boardroom.pdf`
+  );
+}
+
+/* Requirement review */
+export const REVIEW_STATUSES = [
+  "Pending", "Accepted", "Rejected", "Modified", "Deferred", "Approved",
+];
+
+export function reviewRequirement(projectId, requirementId, status) {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/review`,
+    { method: "POST", body: { status }, timeoutMs: 20_000 }
+  );
 }

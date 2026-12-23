@@ -227,3 +227,124 @@ def status() -> dict[str, Any]:
         "redis": {"configured": redis_configured, "connected": redis_connected},
         "gemini": {"configured": gemini_client.is_configured()},
     }
+
+
+# ------------------------------------------------------- generic documents
+# Users, refresh-token records, ingested sources and discovery sessions
+# share the project store's contract: MongoDB collection per kind when
+# MONGODB_URI is configured/reachable, in-process dict otherwise (and as
+# a mirror, so a Mongo outage never breaks the workflow). Documents are
+# plain JSON dicts keyed by their "id" field.
+
+_memory_docs: dict[str, dict[str, dict[str, Any]]] = {}
+
+
+def _mongo_db():
+    uri = os.environ.get("MONGODB_URI", "").strip()
+    if not uri:
+        return None
+    collection = _mongo_collection()  # ensures client is initialised
+    if collection is None:
+        return None
+    try:
+        return collection.database
+    except Exception:
+        return None
+
+
+def save_doc(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
+    """Upsert a document in collection ``kind`` (keyed by doc['id'])."""
+    stored = copy.deepcopy(doc)
+    doc_id = str(stored["id"])
+    with _lock:
+        _memory_docs.setdefault(kind, {})[doc_id] = copy.deepcopy(stored)
+    db = _mongo_db()
+    if db is not None:
+        try:
+            mongo_doc = copy.deepcopy(stored)
+            mongo_doc["_id"] = doc_id
+            db[kind].replace_one({"_id": doc_id}, mongo_doc, upsert=True)
+        except Exception:
+            pass
+    return stored
+
+
+def get_doc(kind: str, doc_id: str) -> Optional[dict[str, Any]]:
+    db = _mongo_db()
+    if db is not None:
+        try:
+            doc = db[kind].find_one({"_id": str(doc_id)})
+            if doc:
+                return _strip_mongo_id(doc)
+        except Exception:
+            pass
+    with _lock:
+        doc = _memory_docs.get(kind, {}).get(str(doc_id))
+    return copy.deepcopy(doc) if doc else None
+
+
+def list_docs(kind: str, limit: int = 500) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    db = _mongo_db()
+    if db is not None:
+        try:
+            for doc in db[kind].find({}).limit(limit):
+                clean = _strip_mongo_id(doc)
+                merged[str(clean.get("id"))] = clean
+        except Exception:
+            pass
+    with _lock:
+        for doc_id, doc in _memory_docs.get(kind, {}).items():
+            merged.setdefault(doc_id, copy.deepcopy(doc))
+    return list(merged.values())[:limit]
+
+
+def find_doc(kind: str, **fields: Any) -> Optional[dict[str, Any]]:
+    """First document whose fields equal ``fields`` (exact match)."""
+    db = _mongo_db()
+    if db is not None:
+        try:
+            doc = db[kind].find_one(fields)
+            if doc:
+                return _strip_mongo_id(doc)
+        except Exception:
+            pass
+    with _lock:
+        docs = list(_memory_docs.get(kind, {}).values())
+    for doc in docs:
+        if all(doc.get(key) == value for key, value in fields.items()):
+            return copy.deepcopy(doc)
+    return None
+
+
+def find_docs(kind: str, **fields: Any) -> list[dict[str, Any]]:
+    return [
+        doc for doc in list_docs(kind)
+        if all(doc.get(key) == value for key, value in fields.items())
+    ]
+
+
+def delete_doc(kind: str, doc_id: str) -> bool:
+    existed = False
+    with _lock:
+        existed = _memory_docs.get(kind, {}).pop(str(doc_id), None) is not None
+    db = _mongo_db()
+    if db is not None:
+        try:
+            result = db[kind].delete_one({"_id": str(doc_id)})
+            existed = existed or result.deleted_count > 0
+        except Exception:
+            pass
+    return existed
+
+
+def redis_client():
+    """Shared Redis client or None (rate limiting / jobs reuse this)."""
+    return _redis()
+
+
+def _reset_memory_for_tests() -> None:
+    """Clear in-process state. Test helper only; never called by routes."""
+    with _lock:
+        _memory_projects.clear()
+        _memory_docs.clear()

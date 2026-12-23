@@ -93,3 +93,43 @@
     box-shadow: none !important;
   }
 }
+
+@layer base {
+  /* Visible keyboard focus everywhere (WCAG 2.4.7). */
+  :focus-visible {
+    outline: 2px solid #9a9af5;
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  select {
+    color-scheme: dark;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .skip-link {
+    @apply sr-only;
+  }
+  .skip-link:focus {
+    @apply not-sr-only fixed left-3 top-3 z-50 rounded-full bg-brand px-4 py-2 font-semibold text-white;
+  }
+  /* Native select styled to match the bento inputs. */
+  .bb-select {
+    @apply rounded-full border border-white/[0.14] bg-black/40 px-3 py-[7px] text-[0.88rem] text-foreground;
+  }
+  .bb-select:focus-visible {
+    outline: 2px solid #9a9af5;
+    outline-offset: 2px;
+  }
+}

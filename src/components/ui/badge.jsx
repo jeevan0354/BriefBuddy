@@ -20,6 +20,8 @@ const badgeVariants = cva(
         assumed: "border-assumed/45 text-assumed",
         out_of_scope: "border-outofscope/45 text-outofscope",
         approved: "border-approved/45 text-approved",
+        contradictory: "border-contradictory/50 text-contradictory",
+        suggested: "border-suggested/50 text-suggested",
         rejected: "border-white/20 text-faint",
       },
     },

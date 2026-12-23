@@ -480,19 +480,27 @@ def analyze_request(raw_text: str) -> dict[str, Any]:
     unclear = unclear_slice(text)
     missing = missing_slice(text)
     assumed = intelligence.assumed_slice(text)
-    requirements = (
+    contradictory = contradictory_slice(text)
+    base_requirements = (
         confirmed_slice(text) + unclear["requirements"] + missing["requirements"]
         + assumed["requirements"] + intelligence.out_of_scope_slice(text)
+        + contradictory["requirements"]
     )
-    questions = unclear["questions"] + missing["questions"] + assumed["questions"]
+    suggested = suggested_slice(base_requirements)
+    requirements = [normalize_requirement(r) for r in
+                    base_requirements + suggested["requirements"]]
+    questions = (unclear["questions"] + missing["questions"]
+                 + assumed["questions"] + contradictory["questions"]
+                 + suggested["questions"])
     for i, question in enumerate(questions, start=1):
         question["id"] = f"q{i}"
-    counts = intelligence.counts_of(requirements)
+    counts = counts_with_new_categories(requirements)
     labels = supervisor["features"]
     summary = (
         f"Client request analysed into {counts['confirmed']} confirmed, "
         f"{counts['unclear']} unclear, {counts['missing']} missing, "
-        f"{counts['assumed']} assumed/risky and {counts['out_of_scope']} out-of-scope items."
+        f"{counts['assumed']} assumed/risky, {counts['out_of_scope']} out-of-scope, "
+        f"{counts['contradictory']} contradictory and {counts['suggested']} suggested items."
         + (f" Detected scope: {', '.join(labels)}." if labels else "")
         + " Answer the clarification questions and approve requirements to "
         "lock the brief before development."
@@ -510,4 +518,225 @@ def analyze_request(raw_text: str) -> dict[str, Any]:
         "dependencies": intelligence.build_dependencies(requirements),
         "risk": intelligence.risk_assessment(requirements, questions, labels),
         "source": "built-in engine (Python fallback)",
+        "source_type": "deterministic",
     }
+
+
+# ------------------------------------------- contradictory + suggested
+# Deterministic rules, always labelled source="deterministic". A
+# contradiction needs BOTH sides stated in the client's own words;
+# evidence quotes one side verbatim and detail quotes the other.
+
+CONTRADICTION_RULES: list[dict[str, Any]] = [
+    {"key": "guest-vs-login",
+     "a": re.compile(r"\b(guest checkout|checkout as (a )?guest|without (creating )?(an )?account|no login (needed|required)|no sign ?up (needed|required)|buy without (login|account))\b", re.I),
+     "b": re.compile(r"\b(must (log ?in|sign ?up|create an account|register)|login (is )?(required|mandatory)|account (is )?(required|mandatory)|only registered users|registration (is )?required|everyone must have an account)\b", re.I),
+     "title": "Contradiction: guest checkout vs mandatory login",
+     "question": "Should customers be able to buy as guests, or must everyone create an account first?",
+     "options": ["Guest checkout allowed", "Account required for everyone", "Guest checkout + optional account"]},
+    {"key": "free-vs-paid",
+     "a": re.compile(r"\b(completely free|free for (all )?users|free to use|no charge|free app|free website|free service)\b", re.I),
+     "b": re.compile(r"\b(subscription fee|paid plan|monthly fee|charge (the )?users|paywall|premium subscription|users (must )?pay|paid membership)\b", re.I),
+     "title": "Contradiction: free for users vs paid/subscription",
+     "question": "Is it free for users, or will users pay (subscription/fee)?",
+     "options": ["Free for users", "Users pay", "Free tier + paid tier"]},
+    {"key": "offline-vs-online",
+     "a": re.compile(r"\b(works? offline|offline mode|without internet|no internet (needed|required))\b", re.I),
+     "b": re.compile(r"\b(online only|always online|internet (is )?required|requires? (an )?internet connection|real[- ]?time (sync|updates) (always|required))\b", re.I),
+     "title": "Contradiction: offline use vs always-online",
+     "question": "Must it work offline, or is an internet connection always available?",
+     "options": ["Must work offline", "Online only", "Offline with later sync"]},
+    {"key": "cash-vs-online-pay",
+     "a": re.compile(r"\b(cash only|no online payments?|offline payments? only|pay (in )?cash)\b", re.I),
+     "b": re.compile(r"\b(online payments? only|upi only|prepaid only|no cash|pay online (only|in advance))\b", re.I),
+     "title": "Contradiction: cash-only vs online-payment-only",
+     "question": "Cash, online payment, or both?",
+     "options": ["Cash only", "Online only", "Both"]},
+    {"key": "static-vs-dynamic",
+     "a": re.compile(r"\b(static website|static site|no backend|just (a )?static|simple static)\b", re.I),
+     "b": re.compile(r"\b(admin dashboard|user login|online payments?|booking system|database|user accounts?)\b", re.I),
+     "title": "Contradiction: static site vs dynamic features",
+     "question": "A static site cannot have login/dashboard/payments — which do you need?",
+     "options": ["Static site only", "Dynamic features needed", "Static now, dynamic later"]},
+    {"key": "public-vs-private",
+     "a": re.compile(r"\b(open to (everyone|all|the public)|public (access|website|app)|anyone can (use|access|join))\b", re.I),
+     "b": re.compile(r"\b(invite[- ]only|private (access|app|portal)|only (our )?(staff|employees|members) can|restricted to)\b", re.I),
+     "title": "Contradiction: public access vs private/invite-only",
+     "question": "Open to the public, or restricted to invited/staff users?",
+     "options": ["Public", "Private / invite-only", "Public pages + private area"]},
+    {"key": "single-vs-multi-lang",
+     "a": re.compile(r"\b(english only|single language|one language only)\b", re.I),
+     "b": re.compile(r"\b(multiple languages|multilingual|hindi and|kannada and|tamil and|telugu and|language options?)\b", re.I),
+     "title": "Contradiction: single language vs multilingual",
+     "question": "One language, or multiple languages?",
+     "options": ["English only", "Multiple languages", "English first, add later"]},
+    {"key": "unlimited-vs-cap",
+     "a": re.compile(r"\bunlimited (users|storage|products|orders|bookings)\b", re.I),
+     "b": re.compile(r"\b(limit(ed)? to \d+|maximum (of )?\d+|cap (of|at) \d+|only \d+ (users|products|orders))\b", re.I),
+     "title": "Contradiction: unlimited vs a stated cap",
+     "question": "Is there a cap, or must it be unlimited?",
+     "options": ["Unlimited", "Capped as stated", "High cap, review later"]},
+    {"key": "app-vs-web-only",
+     "a": re.compile(r"\b(mobile app only|app only|no website|native app only)\b", re.I),
+     "b": re.compile(r"\b(website only|web only|no (mobile )?app|browser only)\b", re.I),
+     "title": "Contradiction: app-only vs website-only",
+     "question": "Mobile app, website, or both?",
+     "options": ["App only", "Website only", "Both"]},
+]
+
+
+def contradictory_slice(text: str) -> dict[str, Any]:
+    """Both-sides-stated conflicts, quoted verbatim from the request."""
+    sentences = split_sentences(text)
+    requirements: list[dict[str, Any]] = []
+    questions: list[dict[str, Any]] = []
+    for rule in CONTRADICTION_RULES:
+        side_a = next((s for s in sentences if rule["a"].search(s)), None)
+        side_b = next((s for s in sentences if rule["b"].search(s)), None)
+        if not side_a or not side_b:
+            continue
+        req_id = f"x{len(requirements) + 1}"
+        requirements.append({
+            "id": req_id, "type": "contradictory", "status": "pending",
+            "title": rule["title"],
+            "detail": (
+                f"The request states both sides: “{truncate(side_a, 140)}” "
+                f"and “{truncate(side_b, 140)}”. These cannot both enter "
+                "the baseline — a human must pick one before development."
+            ),
+            "evidence": side_a,
+            "conflicts_with_evidence": side_b,
+            "source": "deterministic",
+        })
+        questions.append({
+            "id": f"q{len(questions) + 1}", "requirementId": req_id,
+            "kind": "contradictory", "question": rule["question"],
+            "options": list(rule["options"]), "answer": "",
+        })
+    return {"requirements": requirements, "questions": questions}
+
+
+_SUGGESTION_MAP: list[tuple[re.Pattern, str, str]] = [
+    (re.compile(r"deadline|launch", re.I),
+     "Suggested: phased launch (core first, extras in phase 2)",
+     "No deadline was decided; a phased launch protects the date by shipping the core flow first."),
+    (re.compile(r"budget", re.I),
+     "Suggested: fixed-scope MVP quote with a change-request rate",
+     "Budget is undecided; a fixed-scope MVP makes cost predictable and scope changes explicit."),
+    (re.compile(r"account|login|auth", re.I),
+     "Suggested: guest-first access with optional accounts",
+     "Accounts are undecided; guest-first avoids signup friction while keeping accounts available."),
+    (re.compile(r"payment", re.I),
+     "Suggested: UPI + cash-on-delivery at launch",
+     "Payments are undecided; UPI plus COD covers most Indian customers without card-gateway overhead."),
+    (re.compile(r"platform", re.I),
+     "Suggested: responsive website/PWA before native apps",
+     "Platform is undecided; one responsive web build reaches Android and iOS without store overhead."),
+    (re.compile(r"design|brand", re.I),
+     "Suggested: clean template design with brand colours applied",
+     "Design assets are undecided; a template keeps launch fast and can be rebranded later."),
+    (re.compile(r"notification|communication", re.I),
+     "Suggested: WhatsApp confirmations + email receipts",
+     "Notifications are undecided; WhatsApp is where customers actually read confirmations."),
+    (re.compile(r"admin|manage", re.I),
+     "Suggested: simple owner admin panel with role-based access",
+     "Day-to-day management is undecided; an owner panel avoids developer dependency for routine updates."),
+    (re.compile(r"content|data readiness", re.I),
+     "Suggested: content checklist + placeholder content for launch",
+     "Content readiness is undecided; placeholders let design proceed while real content is gathered."),
+    (re.compile(r"hosting|domain", re.I),
+     "Suggested: managed hosting (Vercel) + custom domain",
+     "Hosting is undecided; managed hosting removes server maintenance from launch scope."),
+    (re.compile(r"maintenance|support", re.I),
+     "Suggested: monthly support plan for the first quarter",
+     "Maintenance is undecided; a short support plan covers launch-period fixes."),
+    (re.compile(r"integration", re.I),
+     "Suggested: defer integrations; export to spreadsheet first",
+     "Integrations are undecided; spreadsheet export is a cheap bridge until volume justifies APIs."),
+    (re.compile(r"target users|scale", re.I),
+     "Suggested: design for the first 100 users, measure, then scale",
+     "Scale is undecided; building for early volume avoids over-engineering."),
+]
+
+
+def suggested_slice(
+    requirements: list[dict[str, Any]], limit: int = 6
+) -> dict[str, Any]:
+    """Suggestions derived from missing/assumed items (never client scope)."""
+    suggestions: list[dict[str, Any]] = []
+    questions: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for req in requirements:
+        if len(suggestions) >= limit:
+            break
+        if req.get("type") not in ("missing", "assumed"):
+            continue
+        title = str(req.get("title") or "")
+        for pattern, suggestion_title, rationale in _SUGGESTION_MAP:
+            if not pattern.search(title) or suggestion_title in seen:
+                continue
+            seen.add(suggestion_title)
+            req_id = f"s{len(suggestions) + 1}"
+            suggestions.append({
+                "id": req_id, "type": "suggested", "status": "pending",
+                "title": suggestion_title,
+                "detail": (
+                    rationale + " This is a BriefBuddy suggestion derived "
+                    f"from the {req.get('type')} item “{truncate(title, 90)}” "
+                    "— not client-stated scope until a human accepts it."
+                ),
+                "evidence": "",
+                "derived_from": req.get("id", ""),
+                "source": "deterministic",
+            })
+            questions.append({
+                "id": f"q{len(questions) + 1}", "requirementId": req_id,
+                "kind": "suggested",
+                "question": f"Adopt this suggestion? {suggestion_title}",
+                "options": ["Adopt suggestion", "Reject suggestion", "Decide later"],
+                "answer": "",
+            })
+            break
+    return {"requirements": suggestions, "questions": questions}
+
+
+REVIEW_STATUSES = ("Pending", "Accepted", "Rejected", "Modified",
+                   "Deferred", "Approved")
+
+
+def normalize_requirement(req: dict[str, Any], source: str = "deterministic") -> dict[str, Any]:
+    """Add review-status/version/source fields, preserving legacy fields.
+
+    ``status`` (pending/approved/...) is the legacy workflow field;
+    ``review_status``/``reviewStatus`` is the separate human-review
+    classification. Version history starts at v1.
+    """
+    out = dict(req)
+    review = out.get("review_status") or out.get("reviewStatus") or "Pending"
+    if review not in REVIEW_STATUSES:
+        review = "Pending"
+    out["review_status"] = review
+    out["reviewStatus"] = review
+    out.setdefault("status", "pending")
+    out.setdefault("source", source)
+    if not isinstance(out.get("versions"), list) or not out["versions"]:
+        out["versions"] = [{
+            "version": 1,
+            "review_status": review,
+            "title": out.get("title", ""),
+            "detail": out.get("detail", ""),
+            "edited_text": "",
+            "reviewer": "system",
+            "source": out["source"],
+        }]
+    out["version"] = int(out.get("version") or len(out["versions"]))
+    return out
+
+
+def counts_with_new_categories(requirements: list[dict[str, Any]]) -> dict[str, int]:
+    counts = intelligence.counts_of(requirements)
+    counts["contradictory"] = sum(
+        1 for r in requirements if r.get("type") == "contradictory")
+    counts["suggested"] = sum(
+        1 for r in requirements if r.get("type") == "suggested")
+    return counts
