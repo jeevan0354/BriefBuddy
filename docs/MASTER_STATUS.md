@@ -6,7 +6,7 @@
 > **Verification run for this reconciliation:** `pytest tests/ -q` →
 > **64 passed** (no `GEMINI_API_KEY` / `MONGODB_URI` / `REDIS_URL` set;
 > Gemini paths are mock-tested, never live-verified — see gates below).
-> **Wired API surface:** **39 endpoints** under `/api` — 37 HTTP routes
+> **Wired API surface:** **40 endpoints** under `/api` — 38 HTTP routes
 > (visible in the OpenAPI document) + 2 WebSockets
 > (`WS /api/ws/analyze`, `WS /api/ws/boardroom`). FastAPI's built-in
 > `/docs`, `/redoc`, `/openapi.json` routes are not counted.
@@ -83,6 +83,7 @@
 | 0.12 | Deterministic fallback engine (per-agent slices, mix-and-match) + frontend mirror | Implemented (drift risk, see inconsistencies) | `backend/fallback_engine.py`, `backend/intelligence.py` (`assumed_slice`, `out_of_scope_slice`); `src/lib/fallbackEngine.js`, `src/lib/intelligence.js` |
 | 0.13 | Centralised LLMGateway: retry/backoff, circuit breaker, injection delimiters, structured-output + evidence validation, token/cost metadata | Implemented (mock-tested) | `backend/llm_gateway.py:LLMGateway.generate_structured`, `gateway` singleton; `test_gateway_retry_metadata_and_injection_delimiters`, `test_gateway_schema_validation_and_circuit_breaker`, `test_gateway_evidence_validation_blanks_fabricated`, `test_llm_routing_gateway_then_gemini_client_then_deterministic` |
 | 0.14 | Gemini structured-JSON client with model fallback | Partial | `backend/gemini_client.py`: `GEMINI_MODEL` default `gemini-2.5-flash`, fallback `gemini-2.0-flash` on 404/400, 60 s timeout, temperature 0.3. **Live Gemini is mock-tested only; DEC-OPEN-03 pending** (gate 2) |
+| 0.15b | AI chatbot: floating project-aware assistant (requirements/proposal/boardroom/risks grounding, evidence citations, suggested actions), Gemini via LLMGateway + labelled deterministic fallback, BOLA-guarded, history bounded to 12 turns | Implemented | `backend/chat.py`, `POST /api/chat`, `src/components/ChatWidget.jsx`; `tests/test_chat.py` (9 tests) |
 | 0.15 | Decision tools: Debate Arena, dependency/provenance graph, Risk & Readiness, What-If (8 toggles), Scope Creep Radar, grounded Q&A with citations | Implemented | `backend/intelligence.py` (`build_debate`, `build_dependencies`, `risk_assessment`, `what_if`, `scope_creep`, `answer_question`); `POST /api/qa`, `/api/scope-creep`, `/api/what-if`, `/api/risk`; `test_qa_grounded_with_citations`, `test_scope_creep_radar`, `test_what_if_and_risk_endpoints` |
 | 0.16 | 17-section project brief (deterministic assembly, honest `TBD`) + copy/Markdown + ReportLab PDF | Implemented | `intelligence.py:brief_sections`, `BRIEF_SECTION_TITLES` (17); `backend/pdf.py:generate_brief_pdf`, `POST /api/brief/pdf`; `test_brief_has_17_sections`, `test_pdf_contains_17_sections`, `test_pdf_endpoint_returns_pdf_bytes` |
 | 0.17 | SHA-256 hash-chained decision ledger + verify endpoint + frontend mirror | Implemented | `backend/ledger.py`, `POST /api/ledger/verify`, `src/lib/ledger.js`, `src/components/LedgerPanel.jsx`; `test_ledger_verify_valid_and_tamper_detected` |

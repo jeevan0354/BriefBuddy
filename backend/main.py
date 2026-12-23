@@ -26,6 +26,7 @@ Routes (all under ``/api``)::
     POST   /api/reports/proposal/pdf   {project, proposal?, boardroom?} -> PDF
     POST   /api/reports/boardroom/pdf  {project, boardroom?} -> PDF
     POST   /api/qa               {project, question} -> grounded answer
+    POST   /api/chat             {message, history?, project?} -> chatbot reply
     POST   /api/scope-creep      {project, message} -> baseline comparison
     POST   /api/what-if          {project, selected} -> projected deltas
     POST   /api/risk             {project} -> readiness/complexity/risks
@@ -946,7 +947,7 @@ async def ws_analyze(websocket: WebSocket) -> None:
 # the defensive import only guards against a module being removed.
 # Mounted routes include POST /api/reports/proposal/pdf,
 # POST /api/reports/boardroom/pdf and WS /api/ws/boardroom.
-for _module_name in ("proposal", "boardroom", "change", "quality", "pdf"):
+for _module_name in ("proposal", "boardroom", "change", "quality", "pdf", "chat"):
     try:
         _module = importlib.import_module(f".{_module_name}", package=__package__)
         _router = getattr(_module, "router", None)

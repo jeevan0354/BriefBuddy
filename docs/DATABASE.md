@@ -17,7 +17,7 @@
 | MongoDB database `briefbuddy` (5 collections) | `MONGODB_URI` set and reachable | Durable (provider-dependent) | Server-side store for projects, users, refresh tokens, sources, discovery sessions |
 | In-process memory dicts | Always (dual-write) | Ephemeral; per-instance; lost on restart/redeploy | Fallback + merge source for listing; also the boardroom session cache |
 | Browser `localStorage` | Always (frontend) | Per-browser; user-clearable | Project mirror, guest ID, auth tokens |
-| Redis | `REDIS_URL` set and reachable | Cache (TTL), pub/sub (fire-and-forget), fixed-window counters | Analysis cache, progress channel, rate limiting, optional ARQ queue |
+| Redis | Upstash REST (`UPSTASH_REDIS_REST_URL`+`UPSTASH_REDIS_REST_TOKEN`) or `REDIS_URL` set and reachable | Cache (TTL), pub/sub (fire-and-forget), fixed-window counters | Analysis cache, progress channel, rate limiting, optional ARQ queue |
 
 There is no SQL database and no object/file storage: uploaded files
 are parsed in memory and only the extracted text + metadata are

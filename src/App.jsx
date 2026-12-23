@@ -387,6 +387,7 @@ export default function App() {
       onSignIn={() => navigate("auth")}
       onSignOut={handleSignOut}
       currentProjectTitle={current?.title}
+      currentProject={current}
     >
       {view === "dashboard" ? (
         <Dashboard

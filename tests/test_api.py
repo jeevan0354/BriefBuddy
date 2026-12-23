@@ -41,7 +41,9 @@ def test_health():
     integrations = body["integrations"]
     assert integrations["gemini"]["configured"] is False
     assert integrations["mongodb"] == {"configured": False, "connected": False}
-    assert integrations["redis"] == {"configured": False, "connected": False}
+    assert integrations["redis"] == {
+        "configured": False, "connected": False, "transport": None
+    }
 
 
 def test_analyze_fallback_without_gemini_key():

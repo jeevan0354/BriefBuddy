@@ -18,7 +18,7 @@ development only.
 | `GEMINI_API_KEY` | No | `backend/gemini_client.py` | Enables Gemini agents + grounded Q&A. Without it: deterministic fallback, honestly labelled. Synthetic data only until billing/privacy approval (ADR-0006) |
 | `GEMINI_MODEL` | No | `backend/gemini_client.py` | Model override; default `gemini-2.5-flash`, automatic fallback to `gemini-2.0-flash` on 404/400 |
 | `MONGODB_URI` | No | `backend/store.py` | MongoDB connection string (db `briefbuddy`, collection `projects`). Without it: in-memory + localStorage only |
-| `REDIS_URL` | No | `backend/store.py` | Redis for analysis cache (1 h TTL) + progress pub/sub. Without it: skipped gracefully |
+| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or `REDIS_URL`) | No | `backend/store.py` | Redis for analysis cache (1 h TTL) + progress pub/sub + rate limiting, via Upstash REST (preferred) or redis-py. Without either: skipped gracefully |
 | `JWT_SECRET` | Planned | auth module (in-progress) | JWT signing secret; long random value, rotatable. **Not read by any code today** |
 | `CORS_ORIGINS` | Planned | `backend/main.py` (planned change) | Comma-separated origin allowlist replacing today's `allow_origins=["*"]`. **Not read today** |
 
@@ -73,7 +73,7 @@ starts on free tiers.
   scoped to the `briefbuddy` database, allowlist egress IPs where
   possible, enable provider backups, set `MONGODB_URI`. Create planned
   indexes from [DATABASE.md](DATABASE.md) when tenancy lands.
-- **Managed Redis (e.g. Upstash):** set `REDIS_URL` (TLS `rediss://`
+- **Managed Redis (e.g. Upstash):** set `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` for the REST transport, or `REDIS_URL` (TLS `rediss://`
   preferred). Cache + pub/sub today; ARQ queues later need a separate
   key prefix/DB and the live-verification gate closed first.
 - Verify with `GET /api/health`: `integrations.mongodb/redis`

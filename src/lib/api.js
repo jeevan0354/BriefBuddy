@@ -335,6 +335,32 @@ export async function getHealth() {
   return apiFetch("/api/health", { timeoutMs: 10_000 });
 }
 
+/**
+ * AI chatbot turn (POST /api/chat). Throws ApiError on failure so the
+ * widget can show an honest error + retry; the backend itself falls
+ * back to a labelled deterministic answer when Gemini is unavailable.
+ * History is bounded client-side to the last 12 turns (server enforces
+ * the same bound). Auth/guest headers ride along via apiFetch.
+ */
+export async function sendChat({ message, history = [], project = null, view = "" }) {
+  const data = await apiFetch("/api/chat", {
+    method: "POST",
+    body: {
+      message,
+      history: history.slice(-12).map((t) => ({
+        role: t.role === "assistant" ? "assistant" : "user",
+        content: String(t.content || "").slice(0, 1000),
+      })),
+      project: project || null,
+      project_id: project?.id || null,
+      view,
+    },
+    timeoutMs: 60_000,
+  });
+  if (!data || !data.answer) throw new Error("Empty chat response");
+  return data;
+}
+
 /** Upload .txt/.md/.pdf/.docx for server-side text extraction. */
 export async function ingestFile(file) {
   const form = new FormData();

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import ChatWidget from "@/components/ChatWidget";
 import { geminiStatusFromHealth } from "@/lib/source";
 import { cn } from "@/lib/utils";
 
@@ -108,6 +109,7 @@ export default function AppShell({
   onSignIn,
   onSignOut,
   currentProjectTitle,
+  currentProject,
   children,
 }) {
   const identity = user
@@ -191,13 +193,13 @@ export default function AppShell({
 
         <footer className="no-print border-t border-white/[0.08] px-5 py-[26px] text-center text-[0.88rem] text-faint">
           <p>
-            BriefBuddy — evidence-backed project briefs. React + Vite + Tailwind
-            CSS + shadcn/ui frontend · FastAPI backend · LangGraph + Gemini
-            agents · MongoDB · Redis · WebSockets · ReportLab PDF. AI output is
-            labelled Gemini or deterministic fallback, wherever it appears.
+            BriefBuddy — evidence-backed project briefs. AI output is labelled
+            Gemini or deterministic fallback, wherever it appears.
           </p>
         </footer>
       </div>
+
+      <ChatWidget project={currentProject || null} view={view} onNavigate={onNavigate} />
     </div>
   );
 }

@@ -109,6 +109,7 @@ BriefBuddy uses a **hierarchical multi-agent architecture**: a Supervisor coordi
 - 📡 **Scope Creep Radar + What-If Simulator** — new client messages checked against the baseline; toggle payments/mobile/multi-language/AI chat/notifications/admin and see scope, complexity and readiness deltas
 - 🎯 **Risk & Readiness + Quality system** — readiness score (0–100, indicative), Definition of Done, acceptance criteria, test cases, traceability matrix and coverage
 - 💬 **Conversational Q&A** — ask about the brief; answers grounded in requirements with evidence citations (Gemini or retrieval fallback)
+- 🤖 **AI chatbot** — floating assistant across the app; project-aware (requirements, proposal, boardroom verdict, risks) with evidence citations and suggested actions, Gemini via LLMGateway with labelled deterministic fallback
 - 📥 **Document ingestion** — paste a client message or upload `.txt`/`.md`/`.pdf`/`.docx` (5 MB, signature-checked, exact-offset chunks, SHA-256 source records)
 - ✋ **Human review workflow** — six review statuses, inline edits, per-requirement version history; approval is always a named human action
 - 👥 **Accounts, RBAC & guest mode** — Argon2id + JWT with refresh rotation, owner/editor/viewer roles, invitations, BOLA protection; guests keep the full workflow
@@ -178,7 +179,7 @@ Get a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
    - `GEMINI_API_KEY` — your key from Google AI Studio *(never commit this to GitHub)*
    - `GEMINI_MODEL` — optional, defaults to `gemini-2.5-flash`
    - `MONGODB_URI` — optional, e.g. a MongoDB Atlas connection string
-   - `REDIS_URL` — optional, e.g. an Upstash Redis URL
+   - `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` — optional, Upstash Redis over REST (preferred on serverless); or `REDIS_URL` for a classic Redis connection
    - `JWT_SECRET` — long random string for auth tokens (without it an insecure dev fallback is used and `/api/health` says so)
    - `CORS_ORIGINS` — optional comma-separated allowlist (defaults to `*`)
 3. Deploy, then check `GET /api/health` — it reports which integrations are configured/connected (booleans only, never secrets).

@@ -1,11 +1,12 @@
 # BriefBuddy — API Contracts
 
 > Reconciled 2026-12-23 against the wired code: route decorators in
-> `backend/main.py` and the five sibling routers (`backend/proposal.py`,
+> `backend/main.py` and the six sibling routers (`backend/proposal.py`,
 > `backend/boardroom.py`, `backend/change.py`, `backend/quality.py`,
-> `backend/pdf.py`, each `APIRouter(prefix="/api")` and included by
-> `main.py`), cross-checked with the FastAPI OpenAPI document.
-> **39 endpoints under `/api`: 37 HTTP + 2 WebSockets.** Every endpoint
+> `backend/pdf.py`, `backend/chat.py`, each `APIRouter(prefix="/api")`
+> and included by `main.py`), cross-checked with the FastAPI OpenAPI
+> document.
+> **40 endpoints under `/api`: 38 HTTP + 2 WebSockets.** Every endpoint
 > below exists and is reachable; there are no planned-but-absent routes
 > in this document. FastAPI's built-in `GET /docs`, `GET /redoc`,
 > `GET /openapi.json` also exist but are not part of the supported
@@ -127,7 +128,7 @@ Hash payload: `[index, ts, action, detail, prevHash].join("|")`.
 
 ---
 
-## Endpoint index (39)
+## Endpoint index (40)
 
 | # | Method & path | Defined in |
 |---|---|---|
@@ -170,6 +171,7 @@ Hash payload: `[index, ts, action, detail, prevHash].join("|")`.
 | 37 | `POST /api/quality/generate` | `quality.py` |
 | 38 | `POST /api/reports/proposal/pdf` | `pdf.py` |
 | 39 | `POST /api/reports/boardroom/pdf` | `pdf.py` |
+| 40 | `POST /api/chat` | `chat.py` |
 
 ---
 
@@ -381,6 +383,25 @@ Hash payload: `[index, ts, action, detail, prevHash].join("|")`.
   still from deterministic retrieval); otherwise the retrieval
   answer, including an honest "does not cover" response.
 - **Errors:** `400` `question_required` / `project_required`.
+
+### `POST /api/chat`
+- **Auth:** optional (guest + logged-in); rate-limited (`analyze`
+  scope); BOLA-guarded — a referenced stored project must be
+  accessible to the caller (`404` otherwise) and is preferred over
+  the client payload as the grounding source.
+- **Request:** `{ "message": "…", "history": [{role, content}]`
+  (bounded server-side to the last 12 turns, 1,000 chars each),
+  `"project": <project>?, "project_id": "…"? , "view": "…" }`.
+  Message truncated to 2,000 chars.
+- **Response 200:** `{answer, citations: [{requirementId, title,
+  type, evidence}], suggested_actions: [{label, view}], source,
+  source_type: "gemini|deterministic", model, llm_metadata,
+  history_turns_used, project_grounded}`. Gemini via LLMGateway
+  (injection-delimited project/history data) when configured;
+  deterministic evidence-retrieval + product-help fallback otherwise.
+  Citations are always verbatim retrieval evidence, never invented.
+- **Errors:** `400` empty message; `404` inaccessible/unknown
+  project; `401` invalid Bearer token.
 
 ### `POST /api/scope-creep`
 - **Request:** `{ "project": <project>, "message": "<new client
